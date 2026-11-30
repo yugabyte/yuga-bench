@@ -2,7 +2,10 @@ package checks
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strconv"
 	"strings"
 
@@ -299,6 +302,9 @@ func checkUmask(_ context.Context, env *Env, _ *bench.Check) Outcome {
 
 // 4.1
 func checkSudo(_ context.Context, env *Env, _ *bench.Check) Outcome {
+	if _, err := os.Stat(env.Node.Host.Path("/etc/sudoers")); errors.Is(err, fs.ErrNotExist) {
+		return info("sudo is not installed on this host; review how administrators reach the database OS account (su, SSH keys).")
+	}
 	rules, err := env.Node.Host.SudoRules()
 	ybUser := env.Policy.String("yb_os_user")
 	var relevant []string
