@@ -45,19 +45,52 @@ func TestVerify(t *testing.T) {
 func TestConsistency(t *testing.T) {
 	a := report("2025.2.9.1-b3", map[string]bench.State{"5.6": bench.Fail, "1.5": bench.Pass, "1.2": bench.Warn})
 	b := report("2026.1.3.1-b6", map[string]bench.State{"5.6": bench.Fail, "1.5": bench.Fail, "1.2": bench.Info})
-	hard, soft := Consistency(map[string]*bench.Report{"a": a, "b": b})
-	if len(hard) != 1 || !strings.HasPrefix(hard[0], "1.5:") {
-		t.Fatalf("hard: %v", hard)
+	reports := map[string]*bench.Report{"a": a, "b": b}
+	hard, expected, soft := Consistency(reports, nil)
+	if len(hard) != 1 || !strings.HasPrefix(hard[0], "1.5:") || len(expected) != 0 {
+		t.Fatalf("hard: %v expected: %v", hard, expected)
 	}
 	if len(soft) != 1 || !strings.HasPrefix(soft[0], "1.2:") {
 		t.Fatalf("soft: %v", soft)
+	}
+	// Per-family profiles that disagree on 1.5 make the difference expected.
+	ps := ProfileSet{
+		BuildProfile("2025", []string{"2025"}, map[string]*bench.Report{"a": a}),
+		BuildProfile("2026", []string{"2026"}, map[string]*bench.Report{"b": b}),
+	}
+	hard, expected, _ = Consistency(reports, ps)
+	if len(hard) != 0 || len(expected) != 1 {
+		t.Fatalf("with profiles: hard %v expected %v", hard, expected)
+	}
+	// Two series of the same family must agree: 2026.2 vs 2026.1 on one profile.
+	c := report("2026.2.0.0-b1", map[string]bench.State{"5.6": bench.Fail, "1.5": bench.Pass, "1.2": bench.Info})
+	hard, _, _ = Consistency(map[string]*bench.Report{"b": b, "c": c}, ps)
+	if len(hard) != 1 {
+		t.Fatalf("same-family difference must be hard: %v", hard)
+	}
+}
+
+func TestProfileSelection(t *testing.T) {
+	ps := ProfileSet{{AppliesTo: []string{"2026"}}, {AppliesTo: []string{"2025"}}, {AppliesTo: []string{"2026.2"}}}
+	cases := map[string]int{"2026.1": 0, "2025.2": 1, "2026.2": 2, "2024.2": -1, "20261.1": -1}
+	for series, want := range cases {
+		got := ps.For(series)
+		if want < 0 {
+			if got != nil {
+				t.Errorf("%s: want no profile", series)
+			}
+			continue
+		}
+		if got != ps[want] {
+			t.Errorf("%s: wrong profile %v", series, got)
+		}
 	}
 }
 
 func TestProfileRoundTrip(t *testing.T) {
 	a := report("2025.2.9.1-b3", map[string]bench.State{"3.1.10": bench.Fail, "3.1.9": bench.Pass, "1.7": bench.Fail})
-	b := report("2026.1.3.1-b6", map[string]bench.State{"3.1.10": bench.Fail, "3.1.9": bench.Pass, "1.7": bench.Warn})
-	p := BuildProfile("test", map[string]*bench.Report{"a": a, "b": b})
+	b := report("2025.2.9.0-b87", map[string]bench.State{"3.1.10": bench.Fail, "3.1.9": bench.Pass, "1.7": bench.Warn})
+	p := BuildProfile("test", []string{"2025"}, map[string]*bench.Report{"a": a, "b": b})
 	if u := p.Unstable(); len(u) != 1 || u[0] != "1.7" {
 		t.Fatalf("unstable: %v", u)
 	}
@@ -69,24 +102,26 @@ func TestProfileRoundTrip(t *testing.T) {
 	if strings.Index(s, `"3.1.9"`) > strings.Index(s, `"3.1.10"`) {
 		t.Fatalf("ids not in benchmark order:\n%s", s)
 	}
-	if !strings.Contains(s, `"1.7": [FAIL, WARN]  # varied`) {
-		t.Fatalf("unstable control not marked:\n%s", s)
+	if !strings.Contains(s, `"1.7": [FAIL, WARN]  # varied across runs`) || !strings.Contains(s, "applies_to: [\"2025\"]") {
+		t.Fatalf("unexpected rendering:\n%s", s)
 	}
-
-	path := t.TempDir() + "/p.yaml"
-	if err := writeFile(path, data); err != nil {
+	dir := t.TempDir()
+	if err := writeFile(dir+"/p-2025.yaml", data); err != nil {
 		t.Fatal(err)
 	}
-	loaded, err := LoadProfile(path)
+	set, err := LoadProfiles(dir)
 	if err != nil {
 		t.Fatal(err)
+	}
+	loaded := set.For("2025.2")
+	if loaded == nil {
+		t.Fatal("profile not selected for 2025.2")
 	}
 	if probs := loaded.Check(a); len(probs) != 0 {
 		t.Fatalf("source report should match: %v", probs)
 	}
 	c := report("2025.2.9.2-b1", map[string]bench.State{"3.1.10": bench.Pass, "3.1.9": bench.Pass, "1.7": bench.Fail, "9.9": bench.Pass})
-	probs := loaded.Check(c)
-	if len(probs) != 2 {
+	if probs := loaded.Check(c); len(probs) != 2 {
 		t.Fatalf("want deviation for 3.1.10 and unknown 9.9, got %v", probs)
 	}
 }

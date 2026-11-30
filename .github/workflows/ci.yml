@@ -17,7 +17,8 @@ env:
   # from Docker Hub at run time; a series with no image yet (e.g. 2026.2
   # before GA) is skipped with a notice and picked up automatically later.
   YB_SERIES: "2025.2 2026.1 2026.2"
-  PROFILE: test/e2e/profiles/yugabyted-default.yaml
+  # One default profile per release family (applies_to in each file).
+  PROFILES: test/e2e/profiles
 
 jobs:
   test:
@@ -85,20 +86,16 @@ jobs:
           docker cp yb:/tmp/report.html out/report.html
       - name: Verify the run did not break
         run: go run ./test/e2e verify -series "${{ matrix.series }}" out/report.json
-      - name: Check against the default profile
-        run: |
-          if [ -f "$PROFILE" ]; then
-            go run ./test/e2e check -profile "$PROFILE" out/report.json
-          else
-            echo "::notice::$PROFILE not present yet; collecting reports only"
-          fi
+      - name: Check against the default profile for ${{ matrix.series }}
+        run: go run ./test/e2e check -profiles "$PROFILES" out/report.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: e2e-${{ matrix.series }}-${{ github.run_attempt }}
           path: out/
 
-  # Failed controls must be the same on every release series.
+  # Failed controls must be the same on every release series, except where
+  # the default profiles of different release families document a change.
   consistency:
     needs: e2e
     runs-on: ubuntu-latest
@@ -111,4 +108,4 @@ jobs:
         with:
           pattern: e2e-*-${{ github.run_attempt }}
           path: reports
-      - run: go run ./test/e2e consistency reports/*/report.json
+      - run: go run ./test/e2e consistency -profiles "$PROFILES" reports/*/report.json

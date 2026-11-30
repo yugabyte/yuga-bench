@@ -3,9 +3,9 @@
 //
 //	go run ./test/e2e resolve 2025.2 2026.1 2026.2     # GitHub Actions matrix JSON
 //	go run ./test/e2e verify -series 2025.2 report.json
-//	go run ./test/e2e consistency a/report.json b/report.json
-//	go run ./test/e2e profile -o test/e2e/profiles/yugabyted-default.yaml reports/*.json
-//	go run ./test/e2e check -profile test/e2e/profiles/yugabyted-default.yaml report.json
+//	go run ./test/e2e consistency -profiles test/e2e/profiles a/report.json b/report.json
+//	go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/yugabyted-default-2026.yaml reports/*.json
+//	go run ./test/e2e check -profiles test/e2e/profiles report.json
 package main
 
 import (
@@ -132,8 +132,25 @@ func loadAll(paths []string) (map[string]*bench.Report, error) {
 	return out, nil
 }
 
+func loadProfiles(dir string) (e2e.ProfileSet, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	if _, err := os.Stat(dir); err != nil {
+		return nil, nil
+	}
+	return e2e.LoadProfiles(dir)
+}
+
 func consistency(args []string) error {
-	reports, err := loadAll(args)
+	fs := flag.NewFlagSet("consistency", flag.ExitOnError)
+	dir := fs.String("profiles", "", "profiles directory; a FAIL difference is accepted when the series' profiles also differ")
+	_ = fs.Parse(args)
+	profiles, err := loadProfiles(*dir)
+	if err != nil {
+		return err
+	}
+	reports, err := loadAll(fs.Args())
 	if err != nil {
 		return err
 	}
@@ -141,7 +158,10 @@ func consistency(args []string) error {
 		fmt.Println("only one release series ran; nothing to compare")
 		return nil
 	}
-	hard, soft := e2e.Consistency(reports)
+	hard, expected, soft := e2e.Consistency(reports, profiles)
+	for _, d := range expected {
+		fmt.Printf("::notice title=expected difference between release families::%s\n", d)
+	}
 	for _, s := range soft {
 		fmt.Printf("::warning title=state differs across series::%s\n", s)
 	}
@@ -149,29 +169,48 @@ func consistency(args []string) error {
 		fmt.Printf("::error title=FAIL differs across series::%s\n", h)
 	}
 	if len(hard) > 0 {
-		return fmt.Errorf("%d control(s) FAIL on some release series but not others", len(hard))
+		return fmt.Errorf("%d control(s) FAIL on some release series but not others, and the profiles do not expect it", len(hard))
 	}
-	fmt.Printf("FAIL sets are identical across %d release series\n", len(reports))
+	fmt.Printf("FAIL sets agree across %d release series (%d expected difference(s) between profiles)\n", len(reports), len(expected))
 	return nil
 }
 
 func profile(args []string) error {
 	fs := flag.NewFlagSet("profile", flag.ExitOnError)
 	out := fs.String("o", "", "write the profile here (default stdout)")
+	applies := fs.String("applies-to", "", "comma separated series prefixes the profile covers, e.g. 2026 or 2025.2 (required)")
 	desc := fs.String("description", "Default single-node yugabyted install (docker image, no flags)", "profile description")
 	_ = fs.Parse(args)
-	reports, err := loadAll(fs.Args())
+	if *applies == "" {
+		return fmt.Errorf("-applies-to is required")
+	}
+	var prefixes []string
+	for _, a := range strings.Split(*applies, ",") {
+		if a = strings.TrimSpace(a); a != "" {
+			prefixes = append(prefixes, a)
+		}
+	}
+	all, err := loadAll(fs.Args())
 	if err != nil {
 		return err
 	}
-	if len(reports) == 0 {
-		return fmt.Errorf("no reports given")
+	// Only use reports from the series this profile covers.
+	selector := e2e.ProfileSet{{AppliesTo: prefixes}}
+	reports := map[string]*bench.Report{}
+	for l, r := range all {
+		if selector.For(e2e.Series(r)) != nil {
+			reports[l] = r
+		}
 	}
-	p := e2e.BuildProfile(*desc, reports)
+	if len(reports) == 0 {
+		return fmt.Errorf("none of the %d reports is from series %s", len(all), *applies)
+	}
+	p := e2e.BuildProfile(*desc, prefixes, reports)
 	data, err := p.Marshal()
 	if err != nil {
 		return err
 	}
+	fmt.Fprintf(os.Stderr, "profile for %s built from %d report(s)\n", *applies, len(reports))
 	if u := p.Unstable(); len(u) > 0 {
 		fmt.Fprintf(os.Stderr, "controls that varied across runs: %s\n", strings.Join(u, ", "))
 	}
@@ -184,9 +223,9 @@ func profile(args []string) error {
 
 func check(args []string) error {
 	fs := flag.NewFlagSet("check", flag.ExitOnError)
-	path := fs.String("profile", "", "profile YAML")
+	dir := fs.String("profiles", "", "profiles directory (the profile is chosen by the report's release series)")
 	_ = fs.Parse(args)
-	p, err := e2e.LoadProfile(*path)
+	profiles, err := e2e.LoadProfiles(*dir)
 	if err != nil {
 		return err
 	}
@@ -196,18 +235,25 @@ func check(args []string) error {
 		if err != nil {
 			return err
 		}
+		series := e2e.Series(r)
+		p := profiles.For(series)
+		if p == nil {
+			fmt.Printf("::error title=no default profile::no profile in %s covers YugabyteDB %s; add one with 'go run ./test/e2e profile -applies-to ...'\n", *dir, series)
+			failed = true
+			continue
+		}
 		problems := p.Check(r)
 		for _, pr := range problems {
-			fmt.Printf("::error title=deviates from default profile (%s)::%s\n", r.Metadata.YBVersion, pr)
+			fmt.Printf("::error title=deviates from %s (%s)::%s\n", p.Path(), r.Metadata.YBVersion, pr)
 		}
 		if len(problems) > 0 {
 			failed = true
 		} else {
-			fmt.Printf("%s (%s) matches %s\n", rp, r.Metadata.YBVersion, *path)
+			fmt.Printf("%s (%s) matches %s\n", rp, r.Metadata.YBVersion, p.Path())
 		}
 	}
 	if failed {
-		return fmt.Errorf("results deviate from the default profile; if the change is intended, regenerate %s", *path)
+		return fmt.Errorf("results deviate from the default profile; if the change is intended, regenerate the profile")
 	}
 	return nil
 }

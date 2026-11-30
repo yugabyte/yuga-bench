@@ -222,9 +222,41 @@ make lint build  # gofmt, go vet, bin/yuga-bench
 make cross       # static linux/amd64 + linux/arm64 binaries in dist/
 ```
 
-CI also runs an end-to-end job against a real single-node YugabyteDB container
-([.github/workflows/ci.yml](.github/workflows/ci.yml)). Releases (`v*` tags) are built with
-goreleaser.
+Releases (`v*` tags) are built with goreleaser.
+
+### End-to-end CI against real releases
+
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every PR, on `master`, nightly and
+on demand:
+
+1. **resolve** finds the newest Docker Hub image of each series in `YB_SERIES`
+   (`2025.2 2026.1 2026.2`). A series with no published image yet is skipped with a notice and
+   is picked up automatically once it ships.
+2. **e2e (series)** starts a stock `yugabyted` container and runs yuga-bench inside it. The
+   job fails if yuga-bench exits non-zero, a result is missing, YSQL/YCQL were not reached, the
+   version is not detected, or any check could not collect its evidence (`test/e2e verify`).
+   It then compares the run with the default profile of its release family (`test/e2e check`).
+3. **consistency** fails if a control FAILs on one release series but not another. The only
+   accepted differences are between release families whose default profiles disagree.
+
+**Default profiles** record the expected result of every control on a default single-node
+`yugabyted` install, one per release family, computed from repeated CI runs (all runs agreed):
+
+| Profile | Applies to | PASS | FAIL | Notes |
+|---|---|---|---|---|
+| [yugabyted-default-2025.yaml](test/e2e/profiles/yugabyted-default-2025.yaml) | 2025.x | 22 | 24 | servers run as root in the 2025.2 image (1.6 FAIL) |
+| [yugabyted-default-2026.yaml](test/e2e/profiles/yugabyted-default-2026.yaml) | 2026.x | 23 | 23 | servers run as non-root `yugabyte` (1.6 PASS) |
+
+A new series in a family (e.g. 2026.2) must match that family's profile, so a regression in
+the default posture fails CI. When a check or a YugabyteDB default changes on purpose,
+regenerate the profile from a run's artifacts and review the diff:
+
+```bash
+gh run download <run-id> -p 'e2e-*' -D reports
+go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/yugabyted-default-2026.yaml reports/*/report.json
+```
+
+A new release family (2027) needs a new profile before CI passes for it.
 
 ### Layout
 
@@ -239,6 +271,7 @@ internal/bench         model, YAML loader, test operators, policy, report types
 internal/collect       process/gflag discovery, YSQL (pgx), YCQL (yugabyte/gocql), OS facts
 internal/checks        runner + builtin checks
 internal/report        text, JSON, JUnit, CSV, HTML
+internal/e2e, test/e2e CI harness: image resolution, run verification, consistency, profiles
 ```
 
 ### Adding or changing a check

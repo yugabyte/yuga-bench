@@ -165,9 +165,11 @@ func Verify(r *bench.Report, wantSeries string, wantChecks int) []string {
 }
 
 // Consistency compares FAIL sets across reports. It returns hard differences
-// (a control FAILs on one series but not another) and soft differences (any
+// (a control FAILs on one series but not another), expected differences
+// (hard differences that the profiles of those series also disagree on, e.g.
+// a posture improvement between release families) and soft differences (any
 // other state change) for the log.
-func Consistency(reports map[string]*bench.Report) (hard, soft []string) {
+func Consistency(reports map[string]*bench.Report, profiles ProfileSet) (hard, expected, soft []string) {
 	labels := sortedKeys(reports)
 	ids := map[string]bool{}
 	states := map[string]map[string]bench.State{}
@@ -194,25 +196,33 @@ func Consistency(reports map[string]*bench.Report) (hard, soft []string) {
 		}
 		line := fmt.Sprintf("%s: %s", id, strings.Join(parts, " "))
 		switch {
+		case fails > 0 && fails < len(labels) && profiles.expectDifference(id, reports):
+			expected = append(expected, line)
 		case fails > 0 && fails < len(labels):
 			hard = append(hard, line)
 		case len(distinct) > 1:
 			soft = append(soft, line)
 		}
 	}
-	return hard, soft
+	return hard, expected, soft
 }
 
-// ---- default profile ----------------------------------------------------------
+// ---- default profiles -------------------------------------------------------
 
-// Profile is the expected yuga-bench outcome for a reference deployment.
+// Profile is the expected yuga-bench outcome of a reference deployment for
+// one family of release series (e.g. every 2026.x release).
 type Profile struct {
-	Description string   `yaml:"description"`
-	Benchmark   string   `yaml:"benchmark"`
-	Sources     []Source `yaml:"sources"`
+	Description string `yaml:"description"`
+	Benchmark   string `yaml:"benchmark"`
+	// AppliesTo lists series prefixes this profile covers: "2026" covers
+	// 2026.1 and 2026.2, "2025.2" covers only 2025.2.
+	AppliesTo []string `yaml:"applies_to"`
+	Sources   []Source `yaml:"sources"`
 	// Controls maps a check id to the state(s) it may have. More than one
 	// state means the control was not stable across the observed runs.
 	Controls map[string][]bench.State `yaml:"controls"`
+
+	path string
 }
 
 // Source records one report the profile was computed from.
@@ -222,24 +232,103 @@ type Source struct {
 	Label   string `yaml:"label,omitempty"`
 }
 
+// Path is the file the profile was loaded from.
+func (p *Profile) Path() string { return p.path }
+
+// matchLen returns how specifically the profile matches a series (0 = no).
+func (p *Profile) matchLen(series string) int {
+	best := 0
+	for _, a := range p.AppliesTo {
+		if (series == a || strings.HasPrefix(series, a+".")) && len(a) > best {
+			best = len(a)
+		}
+	}
+	return best
+}
+
+// ProfileSet selects the profile for a report by its release series.
+type ProfileSet []*Profile
+
+// For returns the most specific profile covering series, or nil.
+func (ps ProfileSet) For(series string) *Profile {
+	var best *Profile
+	bestLen := 0
+	for _, p := range ps {
+		if n := p.matchLen(series); n > bestLen {
+			best, bestLen = p, n
+		}
+	}
+	return best
+}
+
+// expectDifference reports whether the profiles selected for the given
+// reports disagree about whether control id FAILs.
+func (ps ProfileSet) expectDifference(id string, reports map[string]*bench.Report) bool {
+	var seen []bool
+	for _, r := range reports {
+		p := ps.For(Series(r))
+		if p == nil {
+			return false
+		}
+		st, ok := p.Controls[id]
+		if !ok {
+			return false
+		}
+		seen = append(seen, containsState(st, bench.Fail) && len(st) == 1)
+	}
+	for _, v := range seen[1:] {
+		if v != seen[0] {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadProfiles reads every *.yaml profile in dir.
+func LoadProfiles(dir string) (ProfileSet, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out ProfileSet
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".yaml") {
+			continue
+		}
+		p, err := LoadProfile(dir + "/" + e.Name())
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no profiles in %s", dir)
+	}
+	return out, nil
+}
+
 // BuildProfile derives a profile from several reports of the same reference
 // deployment. Each control's allowed states are the union of observed states.
-func BuildProfile(description string, reports map[string]*bench.Report) *Profile {
-	p := &Profile{Description: description, Controls: map[string][]bench.State{}}
+func BuildProfile(description string, appliesTo []string, reports map[string]*bench.Report) *Profile {
+	p := &Profile{Description: description, AppliesTo: appliesTo, Controls: map[string][]bench.State{}}
 	for _, l := range sortedKeys(reports) {
 		r := reports[l]
 		p.Benchmark = r.Metadata.Benchmark
 		p.Sources = append(p.Sources, Source{Series: Series(r), Version: r.Metadata.YBVersion, Label: l})
 		for _, res := range r.Results {
-			if !containsState(p.Controls[res.ID], res.State) {
-				p.Controls[res.ID] = append(p.Controls[res.ID], res.State)
-			}
+			p.Controls[res.ID] = addState(p.Controls[res.ID], res.State)
 		}
 	}
-	for id := range p.Controls {
-		sort.Slice(p.Controls[id], func(i, j int) bool { return p.Controls[id][i] < p.Controls[id][j] })
-	}
 	return p
+}
+
+func addState(list []bench.State, s bench.State) []bench.State {
+	if containsState(list, s) {
+		return list
+	}
+	list = append(list, s)
+	sort.Slice(list, func(i, j int) bool { return list[i] < list[j] })
+	return list
 }
 
 // Unstable lists controls whose state varied across the observed runs.
@@ -286,21 +375,27 @@ func LoadProfile(path string) (*Profile, error) {
 	if err := yaml.Unmarshal(data, &p); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if len(p.AppliesTo) == 0 {
+		return nil, fmt.Errorf("%s: applies_to is required", path)
+	}
+	p.path = path
 	return &p, nil
 }
 
 // Marshal renders the profile with ids in benchmark order and a short header.
 func (p *Profile) Marshal() ([]byte, error) {
 	var b strings.Builder
-	b.WriteString("# Expected yuga-bench results for a default single-node `yugabyted start`.\n")
-	b.WriteString("# Generated by: go run ./test/e2e profile -o <this file> <report.json>...\n")
+	fmt.Fprintf(&b, "# Expected yuga-bench results for a default single-node `yugabyted start`\n")
+	fmt.Fprintf(&b, "# on YugabyteDB %s.\n", strings.Join(p.AppliesTo, ", "))
+	b.WriteString("# Generated by: go run ./test/e2e profile -applies-to ... -o <this file> <report.json>...\n")
 	b.WriteString("# CI fails when a run deviates. Regenerate (and review the diff) when a\n")
 	b.WriteString("# check or YugabyteDB's defaults change on purpose.\n")
 	head, err := yaml.Marshal(struct {
 		Description string   `yaml:"description"`
 		Benchmark   string   `yaml:"benchmark"`
+		AppliesTo   []string `yaml:"applies_to,flow"`
 		Sources     []Source `yaml:"sources"`
-	}{p.Description, p.Benchmark, p.Sources})
+	}{p.Description, p.Benchmark, p.AppliesTo, p.Sources})
 	if err != nil {
 		return nil, err
 	}
@@ -309,16 +404,15 @@ func (p *Profile) Marshal() ([]byte, error) {
 	ids := sortedKeys(p.Controls)
 	sort.Slice(ids, func(i, j int) bool { return idLess(ids[i], ids[j]) })
 	for _, id := range ids {
-		states := p.Controls[id]
-		if len(states) == 1 {
-			fmt.Fprintf(&b, "  %q: [%s]\n", id, states[0])
-		} else {
-			var s []string
-			for _, st := range states {
-				s = append(s, string(st))
-			}
-			fmt.Fprintf(&b, "  %q: [%s]  # varied across runs\n", id, strings.Join(s, ", "))
+		var s []string
+		for _, st := range p.Controls[id] {
+			s = append(s, string(st))
 		}
+		note := ""
+		if len(s) > 1 {
+			note = "  # varied across runs"
+		}
+		fmt.Fprintf(&b, "  %q: [%s]%s\n", id, strings.Join(s, ", "), note)
 	}
 	return []byte(b.String()), nil
 }
