@@ -19,6 +19,9 @@ Kubernetes: a single static binary you copy to the DB node and run there.
 
 A sample report generated from test data is in [docs/sample-report.html](docs/sample-report.html).
 
+To bring a node into compliance, see [yuga-hardening](yuga-hardening/README.md): it configures a
+DB node so that yuga-bench passes, and CI proves it on every change.
+
 ## Quick start
 
 Run it **on a DB node**: one node of the universe that runs `yb-tserver` (with or without a
@@ -222,17 +225,40 @@ records it in the report's *Note* field.
 ## Development
 
 ```bash
-make test        # unit + scenario tests (fake /proc, fake web UI, fake YSQL/YCQL)
-make lint build  # gofmt, go vet, bin/yuga-bench
+make test        # unit + scenario tests with -race (fake /proc, fake web UI, fake YSQL/YCQL)
+make lint        # golangci-lint (.golangci.yml) for linux and darwin
+make vuln        # govulncheck
+make tidy        # go.mod/go.sum are tidy
+make build       # bin/yuga-bench, bin/yuga-hardening
 make cross       # static linux/amd64 + linux/arm64 binaries in dist/
 ```
 
-Releases (`v*` tags) are built with goreleaser.
+Releases (`v*` tags) are built with goreleaser after a govulncheck pass. CI and releases use the
+newest patched Go (`go-version: stable`); `go.mod`'s `go` line is only the minimum version.
+
+### Checks on every PR
+
+[ci.yml](.github/workflows/ci.yml) runs these:
+
+| Check | What fails it |
+|---|---|
+| `test` | `go mod tidy -diff`, unit tests with `-race`, the linux/amd64 and arm64 builds |
+| `lint (linux, darwin)` | golangci-lint: the standard linters plus gosec, bodyclose, nilerr, misspell, unconvert |
+| `vuln` | govulncheck: a known vulnerability the code reaches, in a dependency or the standard library |
+| `actionlint` | workflow errors, and shellcheck on every `run:` block |
+| `package` | `goreleaser check` and a snapshot release (archives, deb, rpm), the container image build |
+| `e2e`, `consistency`, `hardened` | see below |
+| `ci-ok` | any job above that did not succeed; the one check branch protection needs to require |
+
+Every tool here is open source: golangci-lint (GPL-3.0) with gosec (Apache-2.0), govulncheck
+(BSD-3-Clause), actionlint (MIT) with shellcheck (GPL-3.0), and goreleaser OSS (MIT). Keep it
+that way; code review comes from Agent-K. Actions are pinned to commit SHAs. Dependabot ([dependabot.yml](.github/dependabot.yml)) proposes
+weekly updates for Go modules, the actions and the Dockerfile base images.
 
 ### End-to-end CI against real releases
 
 [.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every PR, on `master`, nightly and
-on demand:
+on demand. Its end-to-end jobs:
 
 1. **resolve** finds the newest Docker Hub image of each series in `YB_SERIES`
    (`2025.2 2026.1 2026.2`). A series with no published image yet is skipped with a notice and
@@ -243,14 +269,18 @@ on demand:
    It then compares the run with the default profile of its release family (`test/e2e check`).
 3. **consistency** fails if a control FAILs on one release series but not another. The only
    accepted differences are between release families whose default profiles disagree.
+4. **hardened (series)** starts a stock container, runs
+   [`yuga-hardening apply --yes`](yuga-hardening/README.md), then runs yuga-bench. The job fails
+   unless **no control FAILs and every automated control PASSes** (`test/e2e assert`), and the
+   results must match the hardened profile in `test/e2e/profiles/hardened/`.
 
-**Default profiles** record the expected result of every control on a default single-node
+**Default profiles** (`test/e2e/profiles/default/`) record the expected result of every control on a default single-node
 `yugabyted` install, one per release family, computed from repeated CI runs (all runs agreed):
 
 | Profile | Applies to | PASS | FAIL | Notes |
 |---|---|---|---|---|
-| [yugabyted-default-2025.yaml](test/e2e/profiles/yugabyted-default-2025.yaml) | 2025.x | 22 | 24 | servers run as root in the 2025.2 image (1.6 FAIL) |
-| [yugabyted-default-2026.yaml](test/e2e/profiles/yugabyted-default-2026.yaml) | 2026.x | 23 | 23 | servers run as non-root `yugabyte` (1.6 PASS) |
+| [yugabyted-default-2025.yaml](test/e2e/profiles/default/yugabyted-default-2025.yaml) | 2025.x | 22 | 24 | servers run as root in the 2025.2 image (1.6 FAIL) |
+| [yugabyted-default-2026.yaml](test/e2e/profiles/default/yugabyted-default-2026.yaml) | 2026.x | 23 | 23 | servers run as non-root `yugabyte` (1.6 PASS) |
 
 A new series in a family (e.g. 2026.2) must match that family's profile, so a regression in
 the default posture fails CI. When a check or a YugabyteDB default changes on purpose,
@@ -258,10 +288,18 @@ regenerate the profile from a run's artifacts and review the diff:
 
 ```bash
 gh run download <run-id> -p 'e2e-*' -D reports
-go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/yugabyted-default-2026.yaml reports/*/report.json
+go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/default/yugabyted-default-2026.yaml reports/*/report.json
 ```
 
 A new release family (2027) needs a new profile before CI passes for it.
+
+**Hardened profiles** (`test/e2e/profiles/hardened/`) record the result after `yuga-hardening apply`.
+Three CI runs gave identical results on 2025.2 and 2026.1: **45 PASS, 0 FAIL, 100% automated
+compliance**. The 2 WARN and 7 INFO left are manual review items:
+
+- 1.2: no systemd in the container.
+- 1.7: sync status can't be confirmed from inside a container.
+- 1.1, 4.1, 4.5, 5.4, 6.1, 6.2 and 7.4: decisions for the operator.
 
 ### Layout
 

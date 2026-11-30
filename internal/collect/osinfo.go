@@ -57,8 +57,12 @@ func (h Host) Users() ([]User, error) {
 		if len(f) < 7 {
 			continue
 		}
-		uid, _ := strconv.Atoi(f[2])
-		gid, _ := strconv.Atoi(f[3])
+		// A malformed id must not read as 0 (root): skip the entry.
+		uid, err1 := parseID(f[2])
+		gid, err2 := parseID(f[3])
+		if err1 != nil || err2 != nil {
+			continue
+		}
 		out = append(out, User{Name: f[0], UID: uid, GID: gid, Home: f[5], Shell: f[6]})
 	}
 	return out, nil
@@ -76,7 +80,10 @@ func (h Host) Groups() ([]Group, error) {
 		if len(f) < 4 {
 			continue
 		}
-		gid, _ := strconv.Atoi(f[2])
+		gid, err := parseID(f[2])
+		if err != nil {
+			continue
+		}
 		var members []string
 		for _, m := range strings.Split(f[3], ",") {
 			if m = strings.TrimSpace(m); m != "" {
@@ -277,4 +284,10 @@ func (h Host) TimeSyncProcesses() []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// parseID parses a uid or gid, which Linux keeps in 32 bits.
+func parseID(s string) (int, error) {
+	v, err := strconv.ParseUint(s, 10, 32)
+	return int(v), err
 }

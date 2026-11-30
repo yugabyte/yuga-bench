@@ -145,9 +145,13 @@ func (c *cqlClient) ProbeLogin(ctx context.Context, user, password string) (bool
 		return true, nil
 	}
 	msg := strings.ToLower(err.Error())
-	if strings.Contains(msg, "authentication") || strings.Contains(msg, "unauthorized") ||
-		strings.Contains(msg, "password") || strings.Contains(msg, "bad credentials") {
-		return false, nil
+	// Wrong password, or a role with LOGIN = false: the server refused the
+	// credentials, which is the answer the probe is after.
+	for _, marker := range []string{"authentication", "unauthorized", "password", "bad credentials",
+		"not permitted to log in", "not allowed to log in", "is not permitted", "login"} {
+		if strings.Contains(msg, marker) {
+			return false, nil
+		}
 	}
 	return false, err
 }

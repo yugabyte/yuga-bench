@@ -119,7 +119,7 @@ func (ti TestItem) evaluate(v Value, p Policy) (bool, string, error) {
 		if v.Num != nil {
 			got = *v.Num
 		} else if got, err = strconv.ParseFloat(actual, 64); err != nil {
-			return false, desc, nil
+			return false, desc, nil //nolint:nilerr // a non-numeric value fails the comparison
 		}
 		switch op {
 		case "gt":

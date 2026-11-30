@@ -12,55 +12,156 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same PR or branch supersedes the running checks.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    # bash -eo pipefail: a failing command piped into tee fails the step.
+    shell: bash
+
 env:
+  # Build and test with the newest patch of the newest Go release, so the
+  # shipped binaries carry the current standard library (go.mod's go line is
+  # only the minimum language version, and its patch is long out of support).
+  GO_VERSION: stable
   # Release series to test. The newest published image of each is resolved
   # from Docker Hub at run time; a series with no image yet (e.g. 2026.2
   # before GA) is skipped with a notice and picked up automatically later.
   YB_SERIES: "2025.2 2026.1 2026.2"
   # One default profile per release family (applies_to in each file).
-  PROFILES: test/e2e/profiles
+  PROFILES: test/e2e/profiles/default
+  HARDENED_PROFILES: test/e2e/profiles/hardened
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
-      - run: make lint
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - name: go.mod and go.sum are tidy
+        run: go mod tidy -diff
       - run: make test
       - run: make cross
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yuga-bench-linux-${{ github.run_attempt }}
           path: dist/
 
+  # golangci-lint (.golangci.yml) for each OS the code builds for: the Linux
+  # build is what ships, darwin covers the !linux stubs developers build.
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin]
+    name: lint (${{ matrix.goos }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        env:
+          GOOS: ${{ matrix.goos }}
+        with:
+          version: v2.15.0
+
+  # Known vulnerabilities in the dependencies and the standard library that
+  # the code actually reaches. The nightly run catches new advisories.
+  vuln:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+      - run: govulncheck ./...
+
+  # The workflows themselves, including shellcheck on every run: block.
+  actionlint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - run: actionlint -color
+
+  # What a tag would publish: the goreleaser config, archives and deb/rpm
+  # packages, and the container image. Nothing is pushed.
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser # the open-source (MIT) edition, not Pro
+          version: "~> v2"
+          args: check
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          distribution: goreleaser # the open-source (MIT) edition, not Pro
+          version: "~> v2"
+          args: release --snapshot --clean
+      - name: Container image builds
+        run: docker build --build-arg VERSION=ci -t yuga-bench:ci .
+      - name: Container image runs
+        run: docker run --rm yuga-bench:ci version
+
   resolve:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       matrix: ${{ steps.r.outputs.matrix }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       - id: r
-        run: echo "matrix=$(go run ./test/e2e resolve $YB_SERIES)" >> "$GITHUB_OUTPUT"
+        run: |
+          read -ra series <<<"$YB_SERIES"
+          echo "matrix=$(go run ./test/e2e resolve "${series[@]}")" >> "$GITHUB_OUTPUT"
 
   # Run yuga-bench inside a stock single-node YugabyteDB container per series.
   e2e:
     needs: [test, resolve]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
     name: e2e (${{ matrix.series }})
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
       - run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o yuga-bench ./cmd/yuga-bench
       - name: Start ${{ matrix.image }}
         run: |
@@ -88,7 +189,7 @@ jobs:
         run: go run ./test/e2e verify -series "${{ matrix.series }}" out/report.json
       - name: Check against the default profile for ${{ matrix.series }}
         run: go run ./test/e2e check -profiles "$PROFILES" out/report.json
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: e2e-${{ matrix.series }}-${{ github.run_attempt }}
@@ -99,13 +200,111 @@ jobs:
   consistency:
     needs: e2e
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
-      - uses: actions/download-artifact@v4
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: e2e-*-${{ github.run_attempt }}
           path: reports
       - run: go run ./test/e2e consistency -profiles "$PROFILES" reports/*/report.json
+
+  # Apply yuga-hardening to a stock node, then yuga-bench must pass:
+  # no control FAILs and every automated control PASSes.
+  hardened:
+    needs: [test, resolve]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    name: hardened (${{ matrix.series }})
+    env:
+      BASE: /home/yugabyte/var
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          check-latest: true
+      - run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/yuga-bench ./cmd/yuga-bench
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/yuga-hardening ./yuga-hardening
+      - name: Start ${{ matrix.image }} (stock yugabyted, background)
+        run: |
+          # yugabyted runs in the background (not as PID 1) so it can be
+          # restarted. A container uses the host's clock, so --pid=host lets
+          # yuga-hardening and yuga-bench see the host's time daemon (1.7).
+          docker run -d --name yb --pid=host "${{ matrix.image }}" sleep infinity
+          docker exec yb /home/yugabyte/bin/yugabyted start --base_dir "$BASE" --background true
+          for i in $(seq 1 60); do
+            if docker exec yb bash -c 'bin/ysqlsh -h "$(hostname)" -c "select 1"' >/dev/null 2>&1; then
+              echo "YugabyteDB is up after $((i*5))s"; exit 0
+            fi
+            sleep 5
+          done
+          docker exec yb bash -c "tail -50 $BASE/logs/yugabyted.log" || true
+          echo "::error::YugabyteDB did not become ready"; exit 1
+      - name: yuga-hardening plan
+        run: |
+          docker cp bin/yuga-hardening yb:/tmp/yuga-hardening
+          docker cp bin/yuga-bench yb:/tmp/yuga-bench
+          docker exec -u 0 yb /tmp/yuga-hardening plan
+      - name: yuga-hardening apply
+        run: docker exec -u 0 yb /tmp/yuga-hardening apply --yes | tee hardening.log
+      - name: Run yuga-bench on the hardened node
+        run: |
+          mkdir -p out && cp hardening.log out/
+          cat > run-bench.sh <<'EOF'
+          set -a; . "$BASE/hardening/credentials.env"; set +a
+          export YB_YCQL_PASSWORD="$YCQL_PASSWORD" YB_YSQL_PASSWORD="$YSQL_PASSWORD"
+          /tmp/yuga-bench --policy "$BASE/hardening/yuga-bench-policy.yaml" --ycql-user "$YCQL_USER" "$@"
+          EOF
+          docker cp run-bench.sh yb:/tmp/run-bench.sh
+          docker exec -u 0 -e BASE="$BASE" yb bash /tmp/run-bench.sh --no-color -v | tee out/report.txt
+          docker exec -u 0 -e BASE="$BASE" yb bash /tmp/run-bench.sh --format json --output /tmp/report.json
+          docker exec -u 0 -e BASE="$BASE" yb bash /tmp/run-bench.sh --format html --output /tmp/report.html
+          docker cp yb:/tmp/report.json out/report.json
+          docker cp yb:/tmp/report.html out/report.html
+      - name: Verify the run did not break
+        run: go run ./test/e2e verify -series "${{ matrix.series }}" out/report.json
+      - name: yuga-bench must pass (no FAIL, all automated PASS)
+        run: go run ./test/e2e assert -no-fail -automated-pass out/report.json
+      - name: Check against the hardened profile for ${{ matrix.series }}
+        run: |
+          if ls "$HARDENED_PROFILES"/*.yaml >/dev/null 2>&1; then
+            go run ./test/e2e check -profiles "$HARDENED_PROFILES" out/report.json
+          else
+            echo "::notice::no hardened profiles yet; collecting reports"
+          fi
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker exec yb bash -c "cat /etc/os-release; (dnf repolist || microdnf repolist) 2>&1 | head -20" || true
+          docker exec yb bash -c "ls -la $BASE $BASE/hardening; tail -80 $BASE/logs/yugabyted.log; tail -40 $BASE/logs/tserver/yb-tserver.INFO" || true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: hardened-${{ matrix.series }}-${{ github.run_attempt }}
+          path: out/
+
+  # The one check branch protection requires: green only when every job
+  # above passed, so new jobs are covered without touching the settings.
+  ci-ok:
+    if: always()
+    needs: [test, lint, vuln, actionlint, package, resolve, e2e, consistency, hardened]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: All checks passed
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          echo "$RESULTS"
+          if jq -e 'any(. != "success")' <<<"$RESULTS" >/dev/null; then
+            echo "::error::a required job did not succeed"; exit 1
+          fi

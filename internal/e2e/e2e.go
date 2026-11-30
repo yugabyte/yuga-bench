@@ -164,6 +164,20 @@ func Verify(r *bench.Report, wantSeries string, wantChecks int) []string {
 	return problems
 }
 
+// Assert returns problems for a node that should pass the benchmark.
+func Assert(r *bench.Report, noFail, automatedPass bool) []string {
+	var problems []string
+	for _, res := range r.Results {
+		switch {
+		case noFail && res.State == bench.Fail:
+			problems = append(problems, fmt.Sprintf("%s %s: FAIL — %s", res.ID, res.Text, res.Reason))
+		case automatedPass && res.Scored && res.State != bench.Pass && res.State != bench.Skip:
+			problems = append(problems, fmt.Sprintf("%s %s: %s — %s", res.ID, res.Text, res.State, res.Reason))
+		}
+	}
+	return problems
+}
+
 // Consistency compares FAIL sets across reports. It returns hard differences
 // (a control FAILs on one series but not another), expected differences
 // (hard differences that the profiles of those series also disagree on, e.g.

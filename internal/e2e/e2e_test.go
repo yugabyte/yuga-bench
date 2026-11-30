@@ -42,6 +42,21 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+func TestAssert(t *testing.T) {
+	r := report("2026.1.3.1-b6", map[string]bench.State{"1.2": bench.Warn, "5.6": bench.Pass})
+	for i := range r.Results {
+		r.Results[i].Scored = r.Results[i].ID == "5.6"
+	}
+	if p := Assert(r, true, true); len(p) != 0 {
+		t.Fatalf("manual WARN is allowed: %v", p)
+	}
+	r.Results = append(r.Results, bench.Result{ID: "5.9", Scored: true, State: bench.Warn},
+		bench.Result{ID: "5.2", Scored: false, State: bench.Fail})
+	if p := Assert(r, true, true); len(p) != 2 {
+		t.Fatalf("want automated WARN and manual FAIL reported, got %v", p)
+	}
+}
+
 func TestConsistency(t *testing.T) {
 	a := report("2025.2.9.1-b3", map[string]bench.State{"5.6": bench.Fail, "1.5": bench.Pass, "1.2": bench.Warn})
 	b := report("2026.1.3.1-b6", map[string]bench.State{"5.6": bench.Fail, "1.5": bench.Fail, "1.2": bench.Info})
