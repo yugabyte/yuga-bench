@@ -32,8 +32,8 @@ sudo bash -c 'set -a; . /home/yugabyte/var/hardening/credentials.env; set +a
 | `ysql-accounts` | 5.7, 3.2, 7.4 | Random password for the `yugabyte` role, sent as a SCRAM-SHA-256 hash with statement and audit logging off for the session. Creates the `pgaudit` and `pgcrypto` extensions. |
 | `ycql-accounts` | 5.2, 5.3 | Create a YCQL superuser (`ycql_admin`). Give `cassandra` a random password and set `SUPERUSER = false`, `LOGIN = false`. |
 | `flags` | 3.1.x, 3.2, 3.3, 5.1, 5.6, 5.8, 5.9, 6.2, 7.1–7.3 | Write `master.hardening.flags` and `tserver.hardening.flags`: auth, YCQL audit, node-to-node and client TLS, `allow_insecure_connections=false`, `ysql_auth_method=scram-sha-256`, HBA `hostssl … scram-sha-256` and `hostnossl … reject`, and every 3.1.x logging setting plus pgAudit in `ysql_pg_conf_csv`. |
-| `ownership` | 1.6 | Give the OS user ownership of the data and state directories (yugabyted). |
-| `restart` | 1.6, 2.1 | yugabyted: `yugabyted start --secure` as the OS user with umask 077, passing the flagfiles. Other deployments: you restart. |
+| `ownership` | 1.6 | Give the OS user ownership of the data and state directories, and of `<install>/openssl-config`, which yugabyted's `post_install.sh` writes on every start (yugabyted). |
+| `restart` | 1.2, 1.6, 2.1 | yugabyted: `yugabyted start --secure --background false`, passing the flagfiles. With systemd, it installs and enables `/etc/systemd/system/yugabyted.service` (`User=yugabyte`, `UMask=0077`, passwords in a 0600 `EnvironmentFile`); without systemd it starts a detached session with umask 077. It then waits until YSQL and YCQL answer. Other deployments: you restart. |
 | `snapshots` | 8.1 | A snapshot schedule per YSQL database (daily, kept 7 days) and a wait for the first COMPLETE snapshot. |
 | `bench-policy` | 5.3, 5.5 | Write `yuga-bench-policy.yaml`, which lists the approved YCQL superuser and bind address. |
 
@@ -46,6 +46,11 @@ Generated files go to `<yugabyted base_dir>/hardening` (or `--state-dir`), mode 
   manager and delete the file.
 - `certs/`: `ca.crt`, `ca.key`, `node.<host>.crt` and `node.<host>.key`, when generated.
 - `master.hardening.flags`, `tserver.hardening.flags` and `yuga-bench-policy.yaml`.
+
+> **Why the foreground mode?** In its default background mode, yugabyted daemonizes with
+> `os.umask(0)`, so yb-master and yb-tserver always run with umask 0000. That fails CIS 2.1
+> whatever umask the operator sets. yuga-hardening runs yugabyted in the foreground under a
+> supervisor that sets `UMask=0077` instead.
 
 ## Deployments
 

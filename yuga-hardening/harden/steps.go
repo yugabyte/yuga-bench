@@ -243,6 +243,16 @@ func stepOwnership(_ context.Context, e *Env) error {
 	if e.Opts.CertsDir != "" {
 		dirs = append(dirs, e.Opts.CertsDir)
 	}
+	// yugabyted runs bin/post_install.sh on every start, which writes the
+	// OpenSSL FIPS module config into <install>/openssl-config. Some images
+	// ship the install tree owned by root; only this directory needs to be
+	// writable by the OS user (the binaries stay root-owned).
+	if bin := e.Node.TServer.Process.BinDir(); bin != "" {
+		ossl := filepath.Join(filepath.Dir(bin), "openssl-config")
+		if st, err := os.Stat(ossl); err == nil && st.IsDir() {
+			dirs = append(dirs, ossl)
+		}
+	}
 	for _, d := range dirs {
 		if err := checkTraversable(d, uid); err != nil {
 			return err

@@ -6,10 +6,15 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
+
+	"github.com/yugabyte/yuga-bench/internal/collect"
 )
 
 func ownedBy(st fs.FileInfo, uid int) bool {
@@ -19,43 +24,171 @@ func ownedBy(st fs.FileInfo, uid int) bool {
 	return false
 }
 
-// stepRestartYugabyted stops yugabyted and starts it again in secure mode
-// as the dedicated OS user with umask 077, passing the hardening flagfiles.
+// UnitPath is where the systemd unit is installed.
+const UnitPath = "/etc/systemd/system/yugabyted.service"
+
+// yugabytedArgs are the start arguments. yugabyted always runs in the
+// foreground: in background mode it daemonizes with umask(0), and the
+// servers inherit that (CIS 2.1). The supervisor (systemd, or a detached
+// session) provides the umask instead.
+func (e *Env) yugabytedArgs() []string {
+	return []string{"start", "--base_dir", e.BaseDir, "--background", "false",
+		"--secure", "--certs_dir", e.Settings.CertsDir,
+		"--master_flags", "flagfile=" + e.FlagfilePath("master"),
+		"--tserver_flags", "flagfile=" + e.FlagfilePath("tserver")}
+}
+
+// yugabytedEnv is what yugabyted needs to log in for its own status checks.
+// On the first run the YCQL admin role does not exist yet, so it uses
+// cassandra's default password (locked down right after by ycql-accounts).
+func (e *Env) yugabytedEnv() []string {
+	env := []string{"YSQL_PASSWORD=" + e.Creds[KeyYSQLPassword]}
+	if e.Creds[KeyYCQLUser] != "" {
+		env = append(env, "YCQL_USER="+e.Creds[KeyYCQLUser], "YCQL_PASSWORD="+e.Creds[KeyYCQLPassword])
+	} else {
+		env = append(env, "YCQL_USER=cassandra", "YCQL_PASSWORD=cassandra")
+	}
+	return env
+}
+
+// stepRestartYugabyted restarts yugabyted in secure mode as the dedicated OS
+// user with umask 077, under systemd when available.
 func stepRestartYugabyted(ctx context.Context, e *Env) error {
 	uid, gid, home, err := e.osIDs()
 	if err != nil {
 		return err
 	}
-	if _, err := e.run(ctx, e.Yugabyted, "stop", "--base_dir", e.BaseDir); err != nil {
-		e.logf("restart", "yugabyted stop: %v (continuing)", err)
+	envFile := filepath.Join(e.Opts.StateDir, "yugabyted.env")
+	if err := os.WriteFile(envFile, []byte(strings.Join(e.yugabytedEnv(), "\n")+"\n"), 0o600); err != nil {
+		return err
 	}
-	args := []string{"start", "--base_dir", e.BaseDir, "--background", "true",
-		"--secure", "--certs_dir", e.Settings.CertsDir,
-		"--master_flags", "flagfile=" + e.FlagfilePath("master"),
-		"--tserver_flags", "flagfile=" + e.FlagfilePath("tserver")}
-	cmd := exec.CommandContext(ctx, e.Yugabyted, args...)
-	cmd.Dir = e.BaseDir
-	cmd.Env = []string{
-		"HOME=" + home, "USER=" + e.Opts.OSUser, "LOGNAME=" + e.Opts.OSUser,
-		"PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8",
-		"YSQL_PASSWORD=" + e.Creds[KeyYSQLPassword],
-	}
-	// yugabyted logs in to YCQL to check the node. On the first run the
-	// admin role does not exist yet, so it uses cassandra's default password
-	// (locked down right after by the ycql-accounts step).
-	if e.Creds[KeyYCQLUser] != "" {
-		cmd.Env = append(cmd.Env, "YCQL_USER="+e.Creds[KeyYCQLUser], "YCQL_PASSWORD="+e.Creds[KeyYCQLPassword])
+	_ = os.Chown(envFile, uid, gid)
+
+	if systemdRunning() {
+		if err := e.writeUnit(envFile, home); err != nil {
+			return err
+		}
+		_, _ = e.run(ctx, e.Yugabyted, "stop", "--base_dir", e.BaseDir)
+		for _, args := range [][]string{{"daemon-reload"}, {"enable", "yugabyted.service"}, {"restart", "yugabyted.service"}} {
+			if _, err := e.run(ctx, "systemctl", args...); err != nil {
+				return err
+			}
+		}
+		e.logf("restart", "installed and started %s (User=%s, UMask=0077)", UnitPath, e.Opts.OSUser)
 	} else {
-		cmd.Env = append(cmd.Env, "YCQL_USER=cassandra", "YCQL_PASSWORD=cassandra")
+		if _, err := e.run(ctx, e.Yugabyted, "stop", "--base_dir", e.BaseDir); err != nil {
+			e.logf("restart", "yugabyted stop: %v (continuing)", err)
+		}
+		if err := e.startDetached(uid, gid, home); err != nil {
+			return err
+		}
+		e.logf("restart", "no systemd: started yugabyted in a detached session as %s with umask 077", e.Opts.OSUser)
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
-	// The servers inherit the umask (CIS 2.1).
-	old := syscall.Umask(0o077)
-	out, err := cmd.CombinedOutput()
+	return e.waitReady(ctx)
+}
+
+func (e *Env) writeUnit(envFile, home string) error {
+	unit := fmt.Sprintf(`# Written by yuga-hardening (CIS YugabyteDB 1.2, 1.6, 2.1).
+[Unit]
+Description=YugabyteDB (yugabyted)
+After=network-online.target time-sync.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=%s
+Group=%s
+UMask=0077
+WorkingDirectory=%s
+Environment=HOME=%s
+EnvironmentFile=%s
+ExecStart=%s %s
+ExecStop=%s stop --base_dir %s
+Restart=on-failure
+RestartSec=10
+LimitNOFILE=1048576
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target
+`, e.Opts.OSUser, e.Opts.OSGroup, e.BaseDir, home, envFile,
+		e.Yugabyted, strings.Join(e.yugabytedArgs(), " "), e.Yugabyted, e.BaseDir)
+	return os.WriteFile(UnitPath, []byte(unit), 0o644)
+}
+
+// startDetached launches foreground yugabyted in its own session so it
+// outlives this process, with output going to a log file.
+func (e *Env) startDetached(uid, gid int, home string) error {
+	logPath := filepath.Join(e.BaseDir, "logs", "yugabyted-supervisor.log")
+	_ = os.MkdirAll(filepath.Dir(logPath), 0o700)
+	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer logf.Close()
+	_ = os.Chown(logPath, uid, gid)
+	cmd := exec.Command(e.Yugabyted, e.yugabytedArgs()...)
+	cmd.Dir = e.BaseDir
+	cmd.Env = append([]string{"HOME=" + home, "USER=" + e.Opts.OSUser, "LOGNAME=" + e.Opts.OSUser,
+		"PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8"}, e.yugabytedEnv()...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, logf, logf
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true,
+		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	old := syscall.Umask(0o077) // inherited by yugabyted and the servers (2.1)
+	err = cmd.Start()
 	syscall.Umask(old)
 	if err != nil {
-		return fmt.Errorf("yugabyted %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+		return err
 	}
-	e.logf("restart", "yugabyted restarted in secure mode as %s (umask 077)", e.Opts.OSUser)
-	return nil
+	return cmd.Process.Release()
+}
+
+// waitReady waits until the restarted servers run and accept YSQL and YCQL
+// connections, so a failed start is reported here instead of later.
+func (e *Env) waitReady(ctx context.Context) error {
+	s := e.Node.TServer
+	ysqlBind, _, _ := s.Flag("pgsql_proxy_bind_address")
+	cqlBind, _, _ := s.Flag("cql_proxy_bind_address")
+	targets := map[string]string{}
+	for name, bind := range map[string]string{"YSQL": ysqlBind, "YCQL": cqlBind} {
+		def := map[string]string{"YSQL": "5433", "YCQL": "9042"}[name]
+		h, p := collect.SplitHostPortDefault(bind, def)
+		if h == "" || h == "0.0.0.0" || h == "::" {
+			h = e.Host
+		}
+		targets[name] = net.JoinHostPort(h, p)
+	}
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
+		procs, _ := collect.FindProcesses(e.Node.Host)
+		ready := 0
+		for _, p := range procs {
+			if p.Kind == "yb-tserver" || p.Kind == "yb-master" {
+				ready++
+			}
+		}
+		if ready >= len(e.Node.Roles()) {
+			ok := true
+			for _, addr := range targets {
+				c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+				if err != nil {
+					ok = false
+					break
+				}
+				_ = c.Close()
+			}
+			if ok {
+				e.logf("restart", "servers are up (YSQL %s, YCQL %s)", targets["YSQL"], targets["YCQL"])
+				return nil
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("servers did not come back within 5 minutes; see %s/logs/yugabyted.log and yugabyted-supervisor.log", e.BaseDir)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
+	}
 }

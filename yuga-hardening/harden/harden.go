@@ -159,10 +159,10 @@ func Steps(e *Env) []Step {
 	if e.Target == TargetYugabyted {
 		steps = append(steps,
 			Step{Name: "ownership", Controls: []string{"1.6"},
-				Summary: fmt.Sprintf("give %s ownership of %s and %s", e.Opts.OSUser, e.BaseDir, e.Opts.StateDir),
+				Summary: fmt.Sprintf("give %s ownership of %s, %s and the install's openssl-config", e.Opts.OSUser, e.BaseDir, e.Opts.StateDir),
 				Apply:   stepOwnership},
-			Step{Name: "restart", Controls: []string{"1.6", "2.1", "all flags"},
-				Summary: fmt.Sprintf("restart with 'yugabyted start --secure' as %s with umask 077", e.Opts.OSUser),
+			Step{Name: "restart", Controls: []string{"1.2", "1.6", "2.1", "all flags"},
+				Summary: fmt.Sprintf("restart 'yugabyted start --secure' in the foreground as %s with umask 077 (systemd unit when available)", e.Opts.OSUser),
 				Apply:   stepRestartYugabyted},
 		)
 	} else {
