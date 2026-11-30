@@ -246,8 +246,12 @@ on demand:
    It then compares the run with the default profile of its release family (`test/e2e check`).
 3. **consistency** fails if a control FAILs on one release series but not another. The only
    accepted differences are between release families whose default profiles disagree.
+4. **hardened (series)** starts a stock container, runs
+   [`yuga-hardening apply --yes`](yuga-hardening/README.md), then runs yuga-bench. The job fails
+   unless **no control FAILs and every automated control PASSes** (`test/e2e assert`), and the
+   results must match the hardened profile in `test/e2e/profiles/hardened/`.
 
-**Default profiles** record the expected result of every control on a default single-node
+**Default profiles** (`test/e2e/profiles/default/`) record the expected result of every control on a default single-node
 `yugabyted` install, one per release family, computed from repeated CI runs (all runs agreed):
 
 | Profile | Applies to | PASS | FAIL | Notes |
@@ -265,6 +269,14 @@ go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/default/yugabyte
 ```
 
 A new release family (2027) needs a new profile before CI passes for it.
+
+**Hardened profiles** (`test/e2e/profiles/hardened/`) record the result after `yuga-hardening apply`.
+Three CI runs gave identical results on 2025.2 and 2026.1: **45 PASS, 0 FAIL, 100% automated
+compliance**. The 2 WARN and 7 INFO left are manual review items:
+
+- 1.2: no systemd in the container.
+- 1.7: sync status can't be confirmed from inside a container.
+- 1.1, 4.1, 4.5, 5.4, 6.1, 6.2 and 7.4: decisions for the operator.
 
 ### Layout
 
