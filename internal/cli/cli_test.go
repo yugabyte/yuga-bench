@@ -145,7 +145,18 @@ func TestNoProcesses(t *testing.T) {
 	root := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(root, "proc"), 0o755)
 	_, err := run(t, "--host-root", root)
-	if err == nil || !strings.Contains(err.Error(), "no yb-master or yb-tserver") {
+	if err == nil || !strings.Contains(err.Error(), "no yb-tserver process") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestMasterOnlyNodeRejected(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "proc", "7")
+	_ = os.MkdirAll(dir, 0o755)
+	_ = os.WriteFile(filepath.Join(dir, "cmdline"), []byte("/opt/yb/bin/yb-master\x00--master_addresses=127.0.0.1:7100\x00"), 0o644)
+	_, err := run(t, "--host-root", root, "--master-url", "http://127.0.0.1:1")
+	if err == nil || !strings.Contains(err.Error(), "runs only yb-master") {
 		t.Fatalf("got %v", err)
 	}
 }
