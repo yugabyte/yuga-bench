@@ -169,13 +169,15 @@ func prepare(ctx context.Context, f *flags) (*harden.Env, error) {
 	return e, nil
 }
 
+// writeArtifacts writes the flagfiles for review. They hold no secrets, so
+// they stay readable by the operator who runs plan with sudo.
 func writeArtifacts(e *harden.Env, dir string) error {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // G301, see above
 		return err
 	}
 	for server, fl := range map[string]map[string]string{"master": e.Settings.MasterFlags(), "tserver": e.Settings.TServerFlags()} {
 		p := filepath.Join(dir, server+".hardening.flags")
-		if err := os.WriteFile(p, []byte(harden.Flagfile(server, fl)), 0o644); err != nil {
+		if err := os.WriteFile(p, []byte(harden.Flagfile(server, fl)), 0o644); err != nil { //nolint:gosec // G306, see above
 			return err
 		}
 		fmt.Printf("wrote %s\n", p)

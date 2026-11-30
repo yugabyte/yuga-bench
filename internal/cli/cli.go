@@ -280,7 +280,7 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 		if err := os.MkdirAll(filepath.Dir(o.output), 0o750); err != nil {
 			return err
 		}
-		f, err := os.OpenFile(o.output, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o640)
+		f, err := os.OpenFile(o.output, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}

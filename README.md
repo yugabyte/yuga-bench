@@ -225,17 +225,40 @@ records it in the report's *Note* field.
 ## Development
 
 ```bash
-make test        # unit + scenario tests (fake /proc, fake web UI, fake YSQL/YCQL)
-make lint build  # gofmt, go vet, bin/yuga-bench
+make test        # unit + scenario tests with -race (fake /proc, fake web UI, fake YSQL/YCQL)
+make lint        # golangci-lint (.golangci.yml) for linux and darwin
+make vuln        # govulncheck
+make tidy        # go.mod/go.sum are tidy
+make build       # bin/yuga-bench, bin/yuga-hardening
 make cross       # static linux/amd64 + linux/arm64 binaries in dist/
 ```
 
-Releases (`v*` tags) are built with goreleaser.
+Releases (`v*` tags) are built with goreleaser after a govulncheck pass. CI and releases use the
+newest patched Go (`go-version: stable`); `go.mod`'s `go` line is only the minimum version.
+
+### Checks on every PR
+
+[ci.yml](.github/workflows/ci.yml) runs these:
+
+| Check | What fails it |
+|---|---|
+| `test` | `go mod tidy -diff`, unit tests with `-race`, the linux/amd64 and arm64 builds |
+| `lint (linux, darwin)` | golangci-lint: the standard linters plus gosec, bodyclose, nilerr, misspell, unconvert |
+| `vuln` | govulncheck: a known vulnerability the code reaches, in a dependency or the standard library |
+| `actionlint` | workflow errors, and shellcheck on every `run:` block |
+| `package` | `goreleaser check` and a snapshot release (archives, deb, rpm), the container image build |
+| `e2e`, `consistency`, `hardened` | see below |
+| `ci-ok` | any job above that did not succeed; the one check branch protection needs to require |
+
+Every tool here is open source: golangci-lint (GPL-3.0) with gosec (Apache-2.0), govulncheck
+(BSD-3-Clause), actionlint (MIT) with shellcheck (GPL-3.0), and goreleaser OSS (MIT). Keep it
+that way; code review comes from Agent-K. Actions are pinned to commit SHAs. Dependabot ([dependabot.yml](.github/dependabot.yml)) proposes
+weekly updates for Go modules, the actions and the Dockerfile base images.
 
 ### End-to-end CI against real releases
 
 [.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every PR, on `master`, nightly and
-on demand:
+on demand. Its end-to-end jobs:
 
 1. **resolve** finds the newest Docker Hub image of each series in `YB_SERIES`
    (`2025.2 2026.1 2026.2`). A series with no published image yet is skipped with a notice and

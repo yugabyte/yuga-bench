@@ -140,7 +140,7 @@ func loadProfiles(dir string) (e2e.ProfileSet, error) {
 		return nil, nil
 	}
 	if _, err := os.Stat(dir); err != nil {
-		return nil, nil
+		return nil, nil //nolint:nilerr // no profiles directory means no profiles
 	}
 	return e2e.LoadProfiles(dir)
 }

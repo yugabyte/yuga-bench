@@ -1,6 +1,6 @@
 # Container image for running yuga-bench against the host it is scheduled on.
 #   docker run --rm --pid=host --net=host -v /:/host:ro yugabyte/yuga-bench --host-root /host
-FROM golang:1.25 AS build
+FROM golang:1.27 AS build
 ARG VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./

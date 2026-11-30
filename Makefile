@@ -6,7 +6,7 @@ DATE     := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
 LDFLAGS  := -s -w -X $(PKG)/internal/cli.Version=$(VERSION) -X $(PKG)/internal/cli.Commit=$(COMMIT) -X $(PKG)/internal/cli.Date=$(DATE)
 IMAGE    ?= yugabyte/yuga-bench
 
-.PHONY: all build test lint fmt cross image clean
+.PHONY: all build test lint vuln tidy fmt cross image clean
 
 all: lint test build
 
@@ -17,9 +17,17 @@ build:
 test:
 	go test -race -cover ./...
 
+# Same checks as CI (.golangci.yml; CI pins the version). Install with
+#   go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 lint:
-	@test -z "$$(gofmt -l .)" || (echo "gofmt needed:"; gofmt -l .; exit 1)
-	go vet ./...
+	golangci-lint run ./...
+	GOOS=darwin golangci-lint run ./...
+
+vuln:
+	go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+
+tidy:
+	go mod tidy -diff
 
 fmt:
 	gofmt -w .

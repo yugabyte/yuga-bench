@@ -356,13 +356,12 @@ func checkYCQLSuperusers(ctx context.Context, env *Env, _ *bench.Check) Outcome 
 		return *o
 	}
 	allowed := env.Policy.Strings("ycql_superusers")
-	var ev, supers, unapproved []string
+	var ev, unapproved []string
 	cassandraSuper := false
 	for _, r := range rows {
 		if !isTrue(r["is_superuser"]) {
 			continue
 		}
-		supers = append(supers, r["role"])
 		ev = append(ev, fmt.Sprintf("superuser %s (can_login=%s)", r["role"], r["can_login"]))
 		if r["role"] == "cassandra" {
 			cassandraSuper = true

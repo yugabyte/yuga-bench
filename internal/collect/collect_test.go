@@ -164,6 +164,24 @@ func TestUsersGroupsSystemd(t *testing.T) {
 	}
 }
 
+// A malformed id must not turn an account into uid 0.
+func TestUsersSkipsMalformedIDs(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, root, "/etc/passwd", "yugabyte:x:abc:991::/home/yugabyte:/bin/bash\nbig:x:4294967296:0::/:/bin/sh\nok:x:1000:1000::/home/ok:/bin/sh\n")
+	writeFile(t, root, "/etc/group", "bad:x:-1:\nok:x:1000:\n")
+	h := Host{Root: root}
+	users, err := h.Users()
+	must(t, err)
+	if len(users) != 1 || users[0].Name != "ok" || users[0].UID != 1000 {
+		t.Fatalf("users %+v", users)
+	}
+	groups, err := h.Groups()
+	must(t, err)
+	if len(groups) != 1 || groups[0].Name != "ok" {
+		t.Fatalf("groups %+v", groups)
+	}
+}
+
 func TestYSQLSocketDir(t *testing.T) {
 	root := t.TempDir()
 	writeFile(t, root, "/tmp/.yb.10.0.0.5:5433/.s.PGSQL.5433", "")
