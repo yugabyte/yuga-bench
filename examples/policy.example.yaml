@@ -1,0 +1,22 @@
+# Example organisation policy for yuga-bench (CIS YugabyteDB v2.0.0).
+# Only list the keys you want to change; everything else keeps the defaults
+# printed by `yuga-bench policy`. Unknown keys are rejected.
+#
+#   yuga-bench run --policy /etc/yuga-bench/policy.yaml
+
+# We ship logs through syslog as well as stderr.
+log_destinations: [stderr, syslog]
+
+# Accept 'default' verbosity (7.1 allows it; 3.1.19 asks for 'verbose').
+log_error_verbosity: [default, verbose]
+
+# Approved YSQL admin roles and SECURITY DEFINER functions.
+ysql_admin_roles: [postgres, yugabyte, yb_superuser, dba_admin]
+security_definer_allowlist: [audit.write_event]
+
+# Tables that must use row level security.
+rls_required_tables: [public.patients]
+
+# YCQL superusers and approved YCQL bind addresses.
+ycql_superusers: [ycql_admin]
+ycql_allowed_bind_addresses: [10.20.0.11, 10.20.0.12, 10.20.0.13]

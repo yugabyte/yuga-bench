@@ -1,0 +1,679 @@
+# CIS YugabyteDB Benchmark v2.0.0 (2026-06-30) — yuga-bench check definitions.
+#
+# Recommendation numbers and titles follow the CIS benchmark. Audit and
+# remediation text is a short paraphrase for operators; the authoritative text
+# is the CIS PDF, available from https://www.cisecurity.org/benchmark/yugabytedb.
+#
+# Audit sources:
+#   setting: <name>        YSQL run-time parameter (SHOW / pg_settings)
+#   gflag: {server, name}  server flag from /api/v1/varz (cmdline as fallback)
+#   builtin: <name>        Go implementation in internal/checks
+# Compare values may reference ${policy.<key>} from policy.yaml.
+id: cis-2.0
+version: "2.0.0"
+title: CIS YugabyteDB Benchmark
+description: Covers YugabyteDB stable releases 2024.2 and later (YSQL and YCQL).
+
+groups:
+  - id: "1"
+    text: Installation and Patches
+    checks:
+      - id: "1.1"
+        text: Ensure packages are obtained from authorized repositories
+        type: manual
+        level: 1
+        targets: [node]
+        audit:
+          builtin: package_source
+          description: Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.
+        remediation: Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.
+        references:
+          - https://docs.yugabyte.com/preview/releases/ybdb-releases/
+
+      - id: "1.2"
+        text: Ensure systemd Service Files Are Enabled
+        type: manual
+        level: 1
+        targets: [node]
+        audit:
+          builtin: systemd_enabled
+          description: Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target.
+        remediation: Create a systemd unit for each YugabyteDB server running on the node and enable it (systemctl enable <unit>, or systemctl --user enable for YugabyteDB Anywhere user units).
+        references:
+          - https://man7.org/linux/man-pages/man1/systemctl.1.html
+
+      - id: "1.3"
+        text: Ensure Data Cluster Initialized Successfully
+        type: automated
+        level: 1
+        targets: [node]
+        audit:
+          builtin: cluster_health
+          description: Query the master web API (/api/v1/masters and /api/v1/health-check); all masters must be reachable with one leader and no tserver may be dead.
+        remediation: Investigate dead masters/tservers with yb-admin list_all_masters / list_all_tablet_servers and the troubleshooting guide.
+        references:
+          - https://docs.yugabyte.com/preview/troubleshoot/
+
+      - id: "1.4"
+        text: Ensure a separate user and group exist for YugabyteDB
+        type: manual
+        level: 2
+        targets: [node]
+        audit:
+          builtin: yb_user_group
+          description: Confirm the OS account that runs the servers is a dedicated, non-root user with a dedicated group (policy keys yb_os_user / yb_os_group).
+        remediation: Create a dedicated group and user (groupadd yugabyte; useradd -m -g yugabyte yugabyte) and run all YugabyteDB processes as that user.
+
+      - id: "1.5"
+        text: Ensure latest version of YugabyteDB is installed
+        type: automated
+        level: 2
+        targets: [node]
+        audit:
+          builtin: supported_version
+          description: Read the running version (/api/v1/version-info) and compare its release series with the support timeline in releases.yaml. Preview, end-of-maintenance and end-of-life series fail.
+        remediation: Upgrade to the latest maintenance release of a supported stable (LTS/STS) series, then promote AutoFlags and finalize the YSQL upgrade.
+        references:
+          - https://docs.yugabyte.com/preview/manage/upgrade-deployment/
+          - https://docs.yugabyte.com/stable/releases/ybdb-releases/
+
+      - id: "1.6"
+        text: Ensure the YugabyteDB service is run as a non-root user
+        type: automated
+        level: 2
+        targets: [node]
+        audit:
+          builtin: non_root_process
+          description: Check the effective UID of every yb-master / yb-tserver process.
+        remediation: Stop the servers, chown the data/log directories to the dedicated user and restart them as that user.
+
+      - id: "1.7"
+        text: Ensure clocks are synchronized on all nodes
+        type: manual
+        level: 2
+        targets: [node]
+        audit:
+          builtin: time_sync
+          description: Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized.
+        remediation: Install and enable chrony (or an equivalent) on every node and point it at the same reliable time sources.
+
+  - id: "2"
+    text: Directory and File Permissions
+    checks:
+      - id: "2.1"
+        text: Ensure the file permissions mask is correct
+        type: manual
+        level: 1
+        targets: [node]
+        audit:
+          builtin: process_umask
+          description: Read the umask of the running server processes from /proc/<pid>/status; it must be 077 or more restrictive.
+        remediation: Set umask 077 in the yugabyte user's profile and in the service definition (UMask=0077 in the systemd unit) and restart the servers.
+        default: "0022"
+
+  - id: "3"
+    text: Logging Monitoring and Auditing
+    checks:
+      - id: "3.1.1"
+        text: Ensure the log destinations are set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_destination}
+        tests:
+          test_items:
+            - compare: {op: has, value: "${policy.log_destinations}"}
+        remediation: Set --ysql_pg_conf_csv="log_destination='stderr'" (or your approved destinations) on every yb-tserver.
+        default: stderr
+
+      - id: "3.1.2"
+        text: Ensure the filename pattern for log files is set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_filename}
+        tests:
+          test_items:
+            - compare: {op: regex, value: "${policy.log_filename_regex}"}
+        remediation: Set --ysql_pg_conf_csv="log_filename='postgresql-%Y-%m-%d_%H%M%S.log'" (or your approved pattern).
+        default: postgresql-%Y-%m-%d_%H%M%S.log
+
+      - id: "3.1.3"
+        text: Ensure the log file permissions are set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_file_mode}
+        tests:
+          test_items:
+            - compare: {op: in, value: "${policy.log_file_modes}"}
+        remediation: Set --ysql_pg_conf_csv="log_file_mode='0600'".
+        default: "0600"
+
+      - id: "3.1.4"
+        text: Ensure 'log_truncate_on_rotation' is enabled
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_truncate_on_rotation}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "on"}
+        remediation: Set --ysql_pg_conf_csv="log_truncate_on_rotation='on'" (consider retention policy and external log shippers first).
+        default: "off"
+
+      - id: "3.1.5"
+        text: Ensure the maximum log file lifetime is set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_rotation_age}
+        tests:
+          bin_op: and
+          test_items:
+            - compare: {op: gt, value: 0}
+            - compare: {op: lte, value: "${policy.log_rotation_age_max_minutes}"}
+        remediation: Set --ysql_pg_conf_csv="log_rotation_age='1d'" (at most daily unless policy says otherwise).
+        default: 1d
+
+      - id: "3.1.6"
+        text: Ensure the maximum log file size is set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_rotation_size}
+        tests:
+          test_items:
+            - compare: {op: gt, value: 0}
+        remediation: Set --ysql_pg_conf_csv="log_rotation_size='1GB'" (any non-zero value per policy).
+        default: 10MB
+
+      - id: "3.1.7"
+        text: Ensure the correct syslog facility is selected
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit: {setting: syslog_facility}
+        tests:
+          test_items:
+            - compare: {op: in, value: "${policy.syslog_facilities}"}
+        remediation: Set --ysql_pg_conf_csv="syslog_facility='local1'" to the facility your syslog routing expects.
+        default: local0
+
+      - id: "3.1.8"
+        text: Ensure syslog messages are not suppressed
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit: {setting: syslog_sequence_numbers}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "on"}
+        remediation: Set --ysql_pg_conf_csv="syslog_sequence_numbers='on'".
+        default: "on"
+
+      - id: "3.1.9"
+        text: Ensure syslog messages are not lost due to size
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit: {setting: syslog_split_messages}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "on"}
+        remediation: Set --ysql_pg_conf_csv="syslog_split_messages='on'".
+        default: "on"
+
+      - id: "3.1.10"
+        text: Ensure the program name for YugabyteDB syslog messages is correct
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: syslog_ident}
+        tests:
+          bin_op: and
+          test_items:
+            - compare: {op: notin, value: "${policy.syslog_ident_disallowed}"}
+            - compare: {op: regex, value: "${policy.syslog_ident_regex}"}
+        remediation: Set --ysql_pg_conf_csv="syslog_ident='yugabyte'" so YugabyteDB messages are distinguishable in syslog.
+        default: postgres
+
+      - id: "3.1.11"
+        text: Ensure the correct messages are written to the server log
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_min_messages}
+        tests:
+          test_items:
+            - compare: {op: in, value: "${policy.log_min_messages}"}
+        remediation: Set --ysql_pg_conf_csv="log_min_messages='warning'".
+        default: warning
+
+      - id: "3.1.12"
+        text: Ensure the correct YSQL statements generating errors are recorded
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_min_error_statement}
+        tests:
+          test_items:
+            - compare: {op: in, value: "${policy.log_min_error_statement}"}
+        remediation: Set --ysql_pg_conf_csv="log_min_error_statement='error'" (ERROR or a more verbose level).
+        default: error
+
+      - id: "3.1.13"
+        text: Ensure 'debug_print_parse' is disabled
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: debug_print_parse}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "off"}
+        remediation: Set --ysql_pg_conf_csv="debug_print_parse='off'".
+        default: "off"
+
+      - id: "3.1.14"
+        text: Ensure 'debug_print_rewritten' is disabled
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: debug_print_rewritten}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "off"}
+        remediation: Set --ysql_pg_conf_csv="debug_print_rewritten='off'".
+        default: "off"
+
+      - id: "3.1.15"
+        text: Ensure 'debug_print_plan' is disabled
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: debug_print_plan}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "off"}
+        remediation: Set --ysql_pg_conf_csv="debug_print_plan='off'".
+        default: "off"
+
+      - id: "3.1.16"
+        text: Ensure 'debug_pretty_print' is enabled
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: debug_pretty_print}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "on"}
+        remediation: Set --ysql_pg_conf_csv="debug_pretty_print='on'".
+        default: "on"
+
+      - id: "3.1.17"
+        text: Ensure 'log_connections' is enabled
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_connections}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "on"}
+        remediation: Set --ysql_pg_conf_csv="log_connections='on'" (enable together with log_disconnections).
+        default: "off"
+
+      - id: "3.1.18"
+        text: Ensure 'log_disconnections' is enabled
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_disconnections}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "on"}
+        remediation: Set --ysql_pg_conf_csv="log_disconnections='on'".
+        default: "off"
+
+      - id: "3.1.19"
+        text: Ensure 'log_error_verbosity' is set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_error_verbosity}
+        tests:
+          test_items:
+            - compare: {op: in, value: "${policy.log_error_verbosity}"}
+        remediation: Set --ysql_pg_conf_csv="log_error_verbosity='verbose'".
+        default: default
+        notes: >-
+          3.1.19 requires 'verbose' while 7.1 accepts 'default' or 'verbose'.
+          yuga-bench follows 3.1.19 by default; change policy key
+          log_error_verbosity to relax it.
+
+      - id: "3.1.20"
+        text: Ensure 'log_hostname' is set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_hostname}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "${policy.log_hostname}"}
+        remediation: Set --ysql_pg_conf_csv="log_hostname='off'".
+        default: "off"
+
+      - id: "3.1.21"
+        text: Ensure 'log_line_prefix' is set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: log_line_prefix
+          description: >-
+            SHOW log_line_prefix must contain every escape in policy key
+            log_line_prefix_escapes (default %m %p %l %d %u %a %h, i.e.
+            '%m [%p]: [%l-1] db=%d,user=%u,app=%a,client=%h').
+        remediation: >-
+          Set --ysql_pg_conf_csv="log_line_prefix='%m [%p]: [%l-1] db=%d,user=%u,app=%a,client=%h '".
+        default: "%m [%p]"
+        notes: >-
+          The benchmark shows two separators for the same prefix (': ' in
+          3.1.21, '; ' in 7.1). yuga-bench checks for the required escapes and
+          ignores literal separators.
+
+      - id: "3.1.22"
+        text: Ensure 'log_statement' is set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_statement}
+        tests:
+          test_items:
+            - compare: {op: in, value: "${policy.log_statement}"}
+        remediation: Set --ysql_pg_conf_csv="log_statement='ddl'" (or mod/all per policy).
+        default: none
+
+      - id: "3.1.23"
+        text: Ensure 'log_timezone' is set correctly
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: log_timezone}
+        tests:
+          test_items:
+            - compare: {op: in, value: "${policy.log_timezones}"}
+        remediation: Set --ysql_pg_conf_csv="log_timezone='UTC'".
+        default: Server OS time zone
+
+      - id: "3.2"
+        text: Ensure the YugabyteDB Audit Extension (pgAudit) is enabled
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: pgaudit
+          description: pgaudit must be in shared_preload_libraries and pgaudit.log must cover WRITE, DDL, ROLE and MISC (policy key pgaudit_required_classes).
+        remediation: >-
+          Add pgaudit to shared_preload_libraries and set
+          --ysql_pg_conf_csv="pgaudit.log='WRITE, DDL, ROLE, MISC',pgaudit.log_level=notice,pgaudit.log_client=on",
+          then run CREATE EXTENSION IF NOT EXISTS pgaudit once.
+        references:
+          - https://docs.yugabyte.com/preview/secure/audit-logging/audit-logging-ysql/
+
+      - id: "3.3"
+        text: Ensure that auditing is enabled for YCQL
+        type: manual
+        level: 2
+        targets: [tserver]
+        audit:
+          gflag: {server: tserver, name: ycql_enable_audit_log}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "true"}
+        remediation: Start yb-tserver with --ycql_enable_audit_log=true and tune the ycql_audit_* flags.
+        default: "false"
+        references:
+          - https://docs.yugabyte.com/preview/secure/audit-logging/audit-logging-ycql/
+
+  - id: "4"
+    text: User Access and Authorization
+    checks:
+      - id: "4.1"
+        text: Ensure sudo is configured correctly
+        type: manual
+        level: 1
+        targets: [node]
+        audit:
+          builtin: sudo_config
+          description: List sudoers rules that let OS users become the YugabyteDB OS user or root; review them against who should administer the cluster. Requires root to read sudoers.
+        remediation: "Grant a dedicated group (e.g. dba) only 'sudo su - yugabyte' via /etc/sudoers.d/yugabyte (mode 0440/0600)."
+
+      - id: "4.2"
+        text: Ensure excessive administrative privileges are revoked
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: admin_privileges
+          description: List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS that are not in policy key ysql_admin_roles.
+        remediation: ALTER ROLE <role> NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS for application roles; split owner (DDL) and user (DML) roles.
+
+      - id: "4.3"
+        text: Ensure excessive function privileges are revoked
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: security_definer
+          description: In every database, list SECURITY DEFINER functions outside pg_catalog/information_schema that are not owned by an extension and not in policy key security_definer_allowlist.
+        remediation: ALTER FUNCTION <fn> SECURITY INVOKER where possible; otherwise REVOKE EXECUTE from every role that does not need it.
+
+      - id: "4.4"
+        text: Ensure excessive DML privileges are revoked
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: dml_privileges
+          description: In every database, list INSERT/UPDATE/DELETE/TRUNCATE grants on user tables to roles other than the table owner and superusers, for review with the application owners.
+        remediation: REVOKE INSERT, UPDATE, DELETE ON <table> FROM <role> for every grant that is not required.
+
+      - id: "4.5"
+        text: Ensure Row Level Security (RLS) is configured correctly
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: rls
+          description: List tables with RLS enabled/forced and their policies, and non-superuser roles with BYPASSRLS. Tables named in policy key rls_required_tables must have RLS enabled.
+        remediation: ALTER TABLE <t> ENABLE ROW LEVEL SECURITY; CREATE POLICY ...; ALTER ROLE <r> NOBYPASSRLS for unauthorized roles.
+
+  - id: "5"
+    text: Access Control / Password Policies
+    checks:
+      - id: "5.1"
+        text: Ensure that authentication is enabled for YCQL interface of the YugabyteDB
+        type: automated
+        level: 2
+        targets: [tserver]
+        audit:
+          gflag: {server: tserver, name: use_cassandra_authentication}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "true"}
+        remediation: Start yb-tserver with --use_cassandra_authentication=true.
+        default: "false"
+
+      - id: "5.2"
+        text: Ensure that the default password changed for the cassandra role
+        type: manual
+        level: 2
+        targets: [tserver]
+        audit:
+          builtin: ycql_default_password
+          description: Attempt a YCQL login as cassandra/cassandra. A successful login fails the check. Disable with --no-probes.
+        remediation: ALTER ROLE cassandra WITH PASSWORD = '<strong password>'; (or disable the role per 5.3).
+
+      - id: "5.3"
+        text: Ensure the cassandra and superuser roles are separate
+        type: manual
+        level: 2
+        targets: [tserver]
+        audit:
+          builtin: ycql_superusers
+          description: SELECT role FROM system_auth.roles WHERE is_superuser; cassandra must not be a superuser and every superuser must be listed in policy key ycql_superusers. Needs --ycql-user/--ycql-password.
+        remediation: Create a dedicated superuser role, verify it, then ALTER ROLE cassandra WITH SUPERUSER = false AND LOGIN = false.
+
+      - id: "5.4"
+        text: Ensure there are no unnecessary roles or excessive privileges
+        type: manual
+        level: 2
+        targets: [tserver]
+        audit:
+          builtin: ycql_roles
+          description: List YCQL roles and permissions (system_auth.roles, system_auth.role_permissions) for review.
+        remediation: DROP ROLE / REVOKE permissions that are not needed.
+
+      - id: "5.5"
+        text: Ensure that YCQL only listens for network connections on authorized interfaces
+        type: manual
+        level: 2
+        targets: [tserver]
+        audit:
+          builtin: ycql_bind_address
+          description: Read cql_proxy_bind_address; a wildcard address or one outside policy key ycql_allowed_bind_addresses needs review.
+        remediation: Start yb-tserver with --cql_proxy_bind_address=<approved ip>:9042.
+        default: 0.0.0.0:9042
+
+      - id: "5.6"
+        text: Ensure ysql_enable_auth is set to true
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit:
+          gflag: {server: tserver, name: ysql_enable_auth}
+        tests:
+          test_items:
+            - compare: {op: eq, value: "true"}
+        remediation: Start every yb-tserver with --ysql_enable_auth=true.
+        default: "false"
+
+      - id: "5.7"
+        text: Ensure the default password is changed for the yugabyte superuser
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: ysql_default_password
+          description: Attempt a YSQL TCP login as yugabyte/yugabyte, and check pg_authid for an empty or default MD5 password for the yugabyte role. Disable the login probe with --no-probes.
+        remediation: ALTER ROLE yugabyte WITH PASSWORD '<strong password>'; store it in your secrets manager.
+
+      - id: "5.8"
+        text: Ensure HBA configuration prohibits weak authentication methods
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: hba_weak_methods
+          description: Read pg_hba_file_rules; any md5 or password rule, or trust on anything other than 'local ... yugabyte', fails.
+        remediation: Set --ysql_hba_conf_csv to use scram-sha-256/cert/ldap, e.g. "local all yugabyte trust,hostssl all all 0.0.0.0/0 scram-sha-256".
+
+      - id: "5.9"
+        text: Ensure password_encryption is set to scram-sha-256
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit: {setting: password_encryption}
+        tests:
+          test_items:
+            - compare: {op: eq, value: scram-sha-256}
+        remediation: Set --ysql_pg_conf_csv="password_encryption=scram-sha-256" and reset existing MD5 passwords.
+
+  - id: "6"
+    text: Connection and Login
+    checks:
+      - id: "6.1"
+        text: Ensure login via "local" UNIX Domain Socket is configured correctly
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: hba_local
+          description: Review 'local' rules in pg_hba_file_rules; peer/scram/cert are expected, trust only for the yugabyte superuser.
+        remediation: Adjust the local entries in --ysql_hba_conf_csv and restart the tserver.
+
+      - id: "6.2"
+        text: Ensure login via "host" TCP/IP Socket is configured correctly
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: hba_host
+          description: Review host/hostssl/hostnossl rules; trust, password and ident must not be used for TCP logins, md5 should be replaced by scram-sha-256, and superuser access should require hostssl.
+        remediation: Use hostssl ... scram-sha-256 (or cert) rules and a hostnossl ... reject rule for privileged roles in --ysql_hba_conf_csv.
+
+  - id: "7"
+    text: YugabyteDB Settings
+    checks:
+      - id: "7.1"
+        text: Ensure security-relevant runtime GFlags are configured correctly
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: runtime_parameters
+          description: Compare the security-relevant pg_settings listed in the benchmark against their required values.
+        remediation: Set the failing parameters with --ysql_pg_conf_csv on every yb-tserver and restart.
+
+      - id: "7.2"
+        text: "Ensure TLS is enabled and configured correctly: server to server"
+        type: automated
+        level: 1
+        targets: [node]
+        audit:
+          builtin: tls_node_to_node
+          description: use_node_to_node_encryption=true and allow_insecure_connections=false on every local yb-master and yb-tserver.
+        remediation: Provision node certificates and start masters and tservers with --use_node_to_node_encryption=true --allow_insecure_connections=false --certs_dir=<dir>.
+        notes: >-
+          The benchmark's audit step shows SHOW ssl, which reflects
+          client-to-server TLS (7.3). yuga-bench evaluates the server-to-server
+          flags named in the remediation instead.
+        references:
+          - https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/
+
+      - id: "7.3"
+        text: "Ensure TLS is enabled and configured correctly: client to server"
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: tls_client_to_server
+          description: SHOW ssl must be on, and the tserver must have use_client_to_server_encryption=true and allow_insecure_connections=false.
+        remediation: Start yb-tserver with --use_client_to_server_encryption=true --allow_insecure_connections=false --certs_for_client_dir=<dir>.
+        references:
+          - https://docs.yugabyte.com/preview/secure/tls-encryption/client-to-server/
+
+      - id: "7.4"
+        text: Ensure the pgcrypto extension is installed and configured correctly
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: pgcrypto
+          description: Report whether pgcrypto is available and in which databases it is installed; confirm with the data owner whether column-level or at-rest encryption is required.
+        remediation: CREATE EXTENSION pgcrypto; in databases that store data requiring encryption (and/or enable encryption at rest).
+
+  - id: "8"
+    text: Special Configuration Considerations
+    checks:
+      - id: "8.1"
+        text: Ensure base backups are configured and functional
+        type: manual
+        level: 1
+        targets: [node]
+        audit:
+          builtin: backups
+          description: Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.
+        remediation: Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.
+        references:
+          - https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/

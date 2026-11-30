@@ -1,0 +1,434 @@
+package checks
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/yugabyte/yuga-bench/cfg"
+	"github.com/yugabyte/yuga-bench/internal/bench"
+	"github.com/yugabyte/yuga-bench/internal/collect"
+)
+
+// ---- fakes -----------------------------------------------------------------
+
+type fakeYSQL struct {
+	settings map[string]string
+	roles    []collect.Row // admin roles
+	secdef   []collect.Row
+	dml      []collect.Row
+	rls      []collect.Row
+	bypass   []collect.Row
+	authPw   string
+	hba      []collect.Row
+	pgcrypto bool
+	pgaudit  bool
+	login    map[string]bool // "user:pass" -> accepted
+}
+
+func (f *fakeYSQL) Describe() string { return "fake" }
+
+func (f *fakeYSQL) Databases(context.Context) ([]string, error) {
+	return []string{"app", "yugabyte"}, nil
+}
+
+func (f *fakeYSQL) ProbeLogin(_ context.Context, u, p string) (bool, error) {
+	return f.login[u+":"+p], nil
+}
+
+var numericSettings = map[string]string{"log_rotation_age": "1440", "log_rotation_size": "10240"}
+
+func (f *fakeYSQL) Query(_ context.Context, db, sql string, args ...any) ([]collect.Row, error) {
+	switch {
+	case strings.Contains(sql, "current_setting($1, true)"):
+		name := args[0].(string)
+		v, ok := f.settings[name]
+		if !ok {
+			return []collect.Row{{"value": "", "setting": "", "vartype": ""}}, nil
+		}
+		r := collect.Row{"value": v, "setting": v, "vartype": "string"}
+		if _, isNum := numericSettings[name]; isNum {
+			r["vartype"] = "integer"
+			r["setting"] = f.settings[name+"#raw"]
+		}
+		return []collect.Row{r}, nil
+	case strings.Contains(sql, "FROM pg_settings WHERE name = ANY"):
+		var out []collect.Row
+		for _, n := range args[0].([]string) {
+			if v, ok := f.settings[n]; ok {
+				out = append(out, collect.Row{"name": n, "setting": v, "context": "sighup"})
+			}
+		}
+		return out, nil
+	case strings.Contains(sql, "pg_extension WHERE extname = 'pgaudit'"):
+		if f.pgaudit {
+			return []collect.Row{{"extversion": "1.7"}}, nil
+		}
+		return nil, nil
+	case strings.Contains(sql, "rolsuper OR rolcreaterole"):
+		return f.roles, nil
+	case strings.Contains(sql, "prosecdef"):
+		if db == "app" {
+			return f.secdef, nil
+		}
+		return nil, nil
+	case strings.Contains(sql, "aclexplode"):
+		if db == "app" {
+			return f.dml, nil
+		}
+		return nil, nil
+	case strings.Contains(sql, "WHERE c.relrowsecurity"):
+		if db == "app" {
+			return f.rls, nil
+		}
+		return nil, nil
+	case strings.Contains(sql, "rolbypassrls AND NOT rolsuper"):
+		return f.bypass, nil
+	case strings.Contains(sql, "pg_authid"):
+		return []collect.Row{{"rolname": "yugabyte", "pw": f.authPw}}, nil
+	case strings.Contains(sql, "pg_hba_file_rules"):
+		return f.hba, nil
+	case strings.Contains(sql, "pg_available_extensions"):
+		if f.pgcrypto {
+			return []collect.Row{{"default_version": "1.3", "installed": "1.3"}}, nil
+		}
+		return []collect.Row{{"default_version": "1.3", "installed": ""}}, nil
+	}
+	return nil, fmt.Errorf("fakeYSQL: unexpected query %q", sql)
+}
+
+type fakeYCQL struct {
+	roles []collect.Row
+	login map[string]bool
+}
+
+func (f *fakeYCQL) Describe() string { return "fake ycql" }
+func (f *fakeYCQL) ProbeLogin(_ context.Context, u, p string) (bool, error) {
+	return f.login[u+":"+p], nil
+}
+func (f *fakeYCQL) Query(_ context.Context, cql string) ([]collect.Row, error) {
+	if strings.Contains(cql, "role_permissions") {
+		return []collect.Row{{"role": "app", "resource": "data/app", "permissions": "SELECT"}}, nil
+	}
+	return f.roles, nil
+}
+
+type fakeRunner map[string]string
+
+func (f fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
+	key := filepath.Base(name) + " " + args[len(args)-1]
+	if out, ok := f[key]; ok {
+		return []byte(out), nil
+	}
+	return nil, fmt.Errorf("command not found: %s", key)
+}
+
+// ---- fixtures --------------------------------------------------------------
+
+type scenario struct {
+	tserverFlags map[string]string
+	masterFlags  map[string]string
+	uid          int
+	umask        string
+	ysql         *fakeYSQL
+	ycql         *fakeYCQL
+	runner       fakeRunner
+	version      string
+	deadNodes    string
+	sudoers      string
+	systemd      bool
+}
+
+func hardened() *scenario {
+	tls := map[string]string{"use_node_to_node_encryption": "true", "allow_insecure_connections": "false",
+		"certs_dir": "/opt/yb/certs"}
+	ts := map[string]string{"ysql_enable_auth": "true", "use_cassandra_authentication": "true",
+		"ycql_enable_audit_log": "true", "use_client_to_server_encryption": "true",
+		"cql_proxy_bind_address": "10.0.0.5:9042", "tserver_master_addrs": "10.0.0.5:7100",
+		"fs_data_dirs": "/mnt/d0", "time_source": "clockbound"}
+	for k, v := range tls {
+		ts[k] = v
+	}
+	ms := map[string]string{"master_addresses": "10.0.0.5:7100"}
+	for k, v := range tls {
+		ms[k] = v
+	}
+	return &scenario{
+		tserverFlags: ts, masterFlags: ms, uid: 994, umask: "0077", version: "2025.2.1.0",
+		systemd: true,
+		sudoers: "%dba ALL= /bin/su - yugabyte\n",
+		ysql: &fakeYSQL{
+			settings: map[string]string{
+				"log_destination": "stderr", "log_filename": "postgresql-%Y-%m-%d_%H%M%S.log",
+				"log_file_mode": "0600", "log_truncate_on_rotation": "on",
+				"log_rotation_age": "1d", "log_rotation_age#raw": "1440",
+				"log_rotation_size": "10MB", "log_rotation_size#raw": "10240",
+				"syslog_facility": "local0", "syslog_sequence_numbers": "on", "syslog_split_messages": "on",
+				"syslog_ident": "yugabyte", "log_min_messages": "warning", "log_min_error_statement": "error",
+				"debug_print_parse": "off", "debug_print_rewritten": "off", "debug_print_plan": "off",
+				"debug_pretty_print": "on", "log_connections": "on", "log_disconnections": "on",
+				"log_error_verbosity": "verbose", "log_hostname": "off",
+				"log_line_prefix": "%m [%p]: [%l-1] db=%d,user=%u,app=%a,client=%h ",
+				"log_statement":   "ddl", "log_timezone": "UTC",
+				"shared_preload_libraries": "pg_stat_statements,yb_pg_metrics,pgaudit,pg_hint_plan",
+				"pgaudit.log":              "WRITE, DDL, ROLE, MISC", "password_encryption": "scram-sha-256",
+				"ssl": "on", "ignore_system_indexes": "off", "jit_debugging_support": "off",
+				"jit_profiling_support": "off", "allow_system_table_mods": "off", "logging_collector": "on",
+				"session_preload_libraries": "", "local_preload_libraries": "",
+			},
+			roles: []collect.Row{
+				{"rolname": "postgres", "attrs": "SUPERUSER,CREATEROLE", "canlogin": "true"},
+				{"rolname": "yugabyte", "attrs": "SUPERUSER", "canlogin": "true"},
+			},
+			authPw:   "SCRAM-SHA-256$4096:abc",
+			pgcrypto: true, pgaudit: true,
+			hba: []collect.Row{
+				{"line": "1", "type": "local", "database": "all", "user_name": "yugabyte", "address": "", "auth_method": "trust"},
+				{"line": "2", "type": "hostssl", "database": "all", "user_name": "all", "address": "0.0.0.0", "auth_method": "scram-sha-256"},
+			},
+			login: map[string]bool{},
+		},
+		ycql: &fakeYCQL{
+			roles: []collect.Row{
+				{"role": "cassandra", "is_superuser": "false", "can_login": "false", "member_of": ""},
+				{"role": "dba", "is_superuser": "true", "can_login": "true", "member_of": ""},
+			},
+			login: map[string]bool{},
+		},
+		runner: fakeRunner{
+			"timedatectl --value":              "yes\n",
+			"yb-admin list_snapshot_schedules": `{"schedules":[{"id":"6eaaa4fb-397f-41e2-a8fe-a93e0c9f5256","options":{"filter":"ysql.app","interval":"1440 min","retention":"10080 min"},"snapshots":[{"id":"x","snapshot_time":"t"}]}]}`,
+			"yb-admin list_snapshots":          "Snapshot UUID                    \tState     \tCreation Time\n0d4b4935-2c95-4523-95ab-9ead1e95e794 \tCOMPLETE \t2026-11-29 00:20:38\n",
+		},
+	}
+}
+
+func defaults() *scenario {
+	s := hardened()
+	s.tserverFlags = map[string]string{"tserver_master_addrs": "10.0.0.5:7100"}
+	s.masterFlags = map[string]string{"master_addresses": "10.0.0.5:7100"}
+	s.uid, s.umask, s.version, s.systemd, s.sudoers = 0, "0022", "2.20.1.0", false, ""
+	y := s.ysql
+	for k, v := range map[string]string{"log_truncate_on_rotation": "off", "syslog_ident": "postgres",
+		"log_connections": "off", "log_disconnections": "off", "log_error_verbosity": "default",
+		"log_line_prefix": "%m [%p] ", "log_statement": "none", "log_timezone": "America/New_York",
+		"shared_preload_libraries": "pg_stat_statements,yb_pg_metrics", "password_encryption": "md5", "ssl": "off"} {
+		y.settings[k] = v
+	}
+	delete(y.settings, "pgaudit.log")
+	y.pgaudit = false
+	y.authPw = md5Password("yugabyte", "yugabyte")
+	y.login = map[string]bool{"yugabyte:yugabyte": true}
+	y.secdef = []collect.Row{{"fn": "public.delete_customer", "args": "integer", "owner": "app_owner", "acl": "<default: PUBLIC EXECUTE>"}}
+	y.dml = []collect.Row{{"tbl": "public.customer", "grantee": "PUBLIC", "privs": "DELETE,INSERT,UPDATE"}}
+	y.roles = append(y.roles, collect.Row{"rolname": "appuser", "attrs": "CREATEROLE,CREATEDB", "canlogin": "true"})
+	y.hba = []collect.Row{{"line": "1", "type": "host", "database": "all", "user_name": "all", "address": "all", "auth_method": "trust"}}
+	s.ycql.roles = []collect.Row{{"role": "cassandra", "is_superuser": "true", "can_login": "true"}}
+	s.deadNodes = `"aaaa"`
+	s.runner = fakeRunner{}
+	return s
+}
+
+func (s *scenario) env(t *testing.T) *Env {
+	t.Helper()
+	root := t.TempDir()
+	write := func(p, c string) {
+		full := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(c), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("/etc/passwd", "root:x:0:0::/root:/bin/bash\nyugabyte:x:994:991::/home/yugabyte:/bin/bash\n")
+	write("/etc/group", "root:x:0:\nyugabyte:x:991:\ndba:x:992:alice\n")
+	write("/opt/yb/bin/yb-admin", "#!/bin/sh\n")
+	if s.sudoers != "" {
+		write("/etc/sudoers", s.sudoers)
+	}
+	if s.systemd {
+		write("/etc/systemd/system/multi-user.target.wants/yb-tserver.service", "")
+		write("/etc/systemd/system/multi-user.target.wants/yb-master.service", "")
+	}
+	write("/proc/400/comm", "chronyd\n")
+
+	dead := s.deadNodes
+	master := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/masters":
+			fmt.Fprint(w, `{"masters":[{"instance_id":{"permanent_uuid":"m1"},"registration":{"private_rpc_addresses":[{"host":"10.0.0.5","port":7100}]},"role":"LEADER"}]}`)
+		case "/api/v1/health-check":
+			fmt.Fprintf(w, `{"dead_nodes":[%s],"most_recent_uptime":100,"under_replicated_tablets":[]}`, dead)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(master.Close)
+
+	proc := func(kind string) collect.Process {
+		return collect.Process{PID: 100, Kind: "yb-" + kind, Exe: root + "/opt/yb/bin/yb-" + kind, UID: s.uid, Umask: s.umask}
+	}
+	node := &collect.Node{
+		Hostname: "test-node", Host: collect.Host{Root: root}, Web: master.Client(), Runner: s.runner, HostCommands: true,
+		Version: s.version, VersionSource: "test",
+		Master:  &collect.Server{Kind: "master", Process: proc("master"), Effective: s.masterFlags, CmdFlags: map[string]string{}},
+		TServer: &collect.Server{Kind: "tserver", Process: proc("tserver"), Effective: s.tserverFlags, CmdFlags: map[string]string{}},
+	}
+	c, err := bench.LoadConfig(cfg.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := bench.Load(cfg.FS, c, "cis-2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &Env{Node: node, Policy: b.Policy, Releases: b.Releases,
+		Now:  time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+		YSQL: s.ysql, YCQL: s.ycql, YCQLHasCreds: true, Probes: true, MasterURL: master.URL}
+}
+
+func runAll(t *testing.T, env *Env) map[string]bench.Result {
+	t.Helper()
+	c, _ := bench.LoadConfig(cfg.FS)
+	b, err := bench.Load(cfg.FS, c, "cis-2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Validate(b.Controls); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bench.Result{}
+	for _, r := range Run(context.Background(), env, b.Controls, Filter{Level: 2}) {
+		out[r.ID] = r
+	}
+	if len(out) != 54 {
+		t.Fatalf("expected 54 results, got %d", len(out))
+	}
+	return out
+}
+
+// ---- tests -----------------------------------------------------------------
+
+func TestHardenedNodePassesAllAutomatedChecks(t *testing.T) {
+	res := runAll(t, hardened().env(t))
+	for id, r := range res {
+		if r.Type == bench.Automated && r.State != bench.Pass {
+			t.Errorf("%s %s: %s — %s %v", id, r.Text, r.State, r.Reason, r.Evidence)
+		}
+		if r.State == bench.Fail {
+			t.Errorf("%s unexpectedly FAIL: %s", id, r.Reason)
+		}
+	}
+	// Manual checks with explicit criteria should pass too.
+	for _, id := range []string{"1.2", "1.4", "1.7", "2.1", "3.3", "5.2", "5.7", "5.8", "7.1", "8.1"} {
+		if res[id].State != bench.Pass {
+			t.Errorf("%s: want PASS, got %s — %s %v", id, res[id].State, res[id].Reason, res[id].Evidence)
+		}
+	}
+}
+
+func TestDefaultInstallFailures(t *testing.T) {
+	res := runAll(t, defaults().env(t))
+	wantFail := []string{
+		"1.3", // dead tserver
+		"1.4", // processes run as root, not yugabyte
+		"1.5", // 2.20 is end of life
+		"1.6", // root
+		"2.1", // umask 0022
+		"3.1.4", "3.1.10", "3.1.17", "3.1.18", "3.1.19", "3.1.21", "3.1.22", "3.1.23",
+		"3.2",        // pgaudit missing
+		"3.3",        // ycql audit off
+		"4.3",        // security definer
+		"4.4",        // PUBLIC DML
+		"5.1", "5.6", // auth disabled
+		"5.2",        // YCQL auth disabled
+		"5.3",        // cassandra superuser
+		"5.7",        // default password
+		"5.8", "6.2", // trust over TCP
+		"5.9", // md5
+		"7.1", "7.2", "7.3",
+	}
+	for _, id := range wantFail {
+		if res[id].State != bench.Fail {
+			t.Errorf("%s %s: want FAIL, got %s — %s", id, res[id].Text, res[id].State, res[id].Reason)
+		}
+	}
+	for _, id := range []string{"1.2", "4.1", "4.2", "8.1"} {
+		if res[id].State == bench.Pass {
+			t.Errorf("%s should not PASS on a default install: %s", id, res[id].Reason)
+		}
+	}
+	if !strings.Contains(res["3.1.21"].Reason, "%d") {
+		t.Errorf("3.1.21 should list missing escapes: %s", res["3.1.21"].Reason)
+	}
+}
+
+func TestTargetsSkip(t *testing.T) {
+	env := hardened().env(t)
+	env.Node.TServer = nil
+	res := runAll(t, env)
+	if res["3.1.1"].State != bench.Skip || res["5.6"].State != bench.Skip {
+		t.Fatalf("tserver checks should SKIP on a master-only node: %v / %v", res["3.1.1"], res["5.6"])
+	}
+	if res["7.2"].State != bench.Pass {
+		t.Fatalf("7.2 should still evaluate the master: %v", res["7.2"])
+	}
+}
+
+func TestYSQLUnavailableWarns(t *testing.T) {
+	env := hardened().env(t)
+	env.YSQL, env.YSQLErr = nil, fmt.Errorf("connection refused")
+	res := runAll(t, env)
+	if res["3.1.1"].State != bench.Warn || !strings.Contains(res["3.1.1"].Reason, "connection refused") {
+		t.Fatalf("want WARN with reason, got %v", res["3.1.1"])
+	}
+	// gflag-based checks are unaffected.
+	if res["5.6"].State != bench.Pass {
+		t.Fatalf("5.6 should pass from gflags: %v", res["5.6"])
+	}
+}
+
+func TestLevelAndIncludeFilters(t *testing.T) {
+	env := hardened().env(t)
+	c, _ := bench.LoadConfig(cfg.FS)
+	b, _ := bench.Load(cfg.FS, c, "cis-2.0")
+	l1 := Run(context.Background(), env, b.Controls, Filter{Level: 1})
+	for _, r := range l1 {
+		if r.Level != 1 {
+			t.Fatalf("level 1 run included %s", r.ID)
+		}
+	}
+	sec := Run(context.Background(), env, b.Controls, Filter{Level: 2, Include: []string{"3.1"}, Exclude: []string{"3.1.7"}})
+	if len(sec) != 22 {
+		t.Fatalf("want 22 checks in 3.1 minus 3.1.7, got %d", len(sec))
+	}
+}
+
+func TestPgauditClasses(t *testing.T) {
+	c := pgauditClasses("all, -misc")
+	if !c["write"] || c["misc"] {
+		t.Fatalf("%v", c)
+	}
+	c = pgauditClasses("'write,ddl'")
+	if !c["write"] || !c["ddl"] || c["role"] {
+		t.Fatalf("%v", c)
+	}
+}
+
+func TestParseHBA(t *testing.T) {
+	rules := ParseHBA(`# comment
+local   all  yugabyte              trust
+host    all  all   10.0.0.0 255.0.0.0 md5
+hostssl all  all   0.0.0.0/0  scram-sha-256  # trailing
+`)
+	if len(rules) != 3 || rules[1].Address != "10.0.0.0/255.0.0.0" || rules[1].Method != "md5" || rules[2].Method != "scram-sha-256" {
+		t.Fatalf("%+v", rules)
+	}
+}

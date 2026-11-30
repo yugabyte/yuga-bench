@@ -1,34 +1,38 @@
-RELEASE_VER := 1.0.0
-BASE_DIR    := $(shell git rev-parse --show-toplevel)
-GIT_SHA     := $(shell git rev-parse --short HEAD)
-VERSION     := $(RELEASE_VER)-$(GIT_SHA)
-PYTHON 		:= python3
+BINARY   := yuga-bench
+PKG      := github.com/yugabyte/yuga-bench
+VERSION  ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+COMMIT   := $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
+DATE     := $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+LDFLAGS  := -s -w -X $(PKG)/internal/cli.Version=$(VERSION) -X $(PKG)/internal/cli.Commit=$(COMMIT) -X $(PKG)/internal/cli.Date=$(DATE)
+IMAGE    ?= yugabyte/yuga-bench
 
-all: run
+.PHONY: all build test lint fmt cross image clean
 
-run:
-	$(PYTHON) yuga_bench.py --host localhost --port 5433 --user yugabyte --output-format html
+all: lint test build
 
-pipenv-lock:
-	pipenv lock 
+build:
+	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/yuga-bench
 
-dev-install:
-	pipenv install --dev --verbose
-
-pre-commit-hook: dev-install
-	pipenv run pre-commit install
-
-format:
-	pipenv run autopep8  --in-place --recursive core/ sections/ reports/ yuga_bench.py
+test:
+	go test -race -cover ./...
 
 lint:
-	pipenv run flake8 core/ sections/ reports/ yuga_bench.py
+	@test -z "$$(gofmt -l .)" || (echo "gofmt needed:"; gofmt -l .; exit 1)
+	go vet ./...
 
-sort-imports:
-	pipenv run isort core/ sections/ reports/ yuga_bench.py --gitignore
+fmt:
+	gofmt -w .
 
-commit-check: sort-imports format lint
+# Static Linux binaries for the database hosts.
+cross:
+	for arch in amd64 arm64; do \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' \
+	    -o dist/$(BINARY)_linux_$$arch ./cmd/yuga-bench; \
+	done
 
-run-pre-commit: dev-install pre-commit-hook
-	pipenv run pre-commit run --all-files
+image:
+	docker build --build-arg VERSION=$(VERSION) -t $(IMAGE):$(VERSION) .
 
+clean:
+	go clean
+	rm -f bin/$(BINARY) dist/$(BINARY)_linux_amd64 dist/$(BINARY)_linux_arm64

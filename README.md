@@ -1,138 +1,312 @@
-# YugabyteDB CIS Benchmark [YUGA-BENCH]
+# yuga-bench
 
-<div align="center">
-  <img src="https://raw.githubusercontent.com/yugabyte/yugabyte-db/master/docs/static/images/ybsymbol_original.png" alt="YugabyteDB Logo" width="200"/>
+**yuga-bench** checks a YugabyteDB node against the
+[CIS YugabyteDB Benchmark](https://www.cisecurity.org/benchmark/yugabytedb) and writes a
+report. It is to YugabyteDB what [kube-bench](https://github.com/aquasecurity/kube-bench)
+is to Kubernetes: a single static binary you drop on each database VM and run.
 
-  **Enterprise Security Compliance & Audit**
+- Implements **all 54 recommendations of CIS YugabyteDB Benchmark v2.0.0** (30 automated, 24 manual).
+- Reads the *running* configuration: server processes, effective gflags (`/api/v1/varz`),
+  YSQL (`pg_settings`, catalogs, `pg_hba_file_rules`), YCQL (`system_auth`), the master API,
+  `yb-admin`, and OS state (`/proc`, `/etc/passwd`, systemd units, sudoers, time sync).
+- Reports as **text, JSON, JUnit XML, CSV or a self-contained HTML** file;
+  `--exit-code` makes it a CI/CD or fleet-compliance gate.
+- No runtime dependencies on the host: no Python, no `psql`, no libpq.
+  Linux `amd64` and `arm64`, also as `.deb`, `.rpm` and a container image.
 
-  [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-  [![Python Version](https://img.shields.io/badge/Python-3.11%2B-blue)](https://python.org)
-  [![YugabyteDB](https://img.shields.io/badge/YugabyteDB-2.14%2B-orange)](https://yugabyte.com)
-</div>
+> v1 of this tool (Python, CIS YugabyteDB 2.x Benchmark v1.0.0) is in the git history
+> before this rewrite. See [docs/DESIGN.md](docs/DESIGN.md) for why it was rewritten in Go.
 
-## 🔒 Overview
+A sample report generated from test data is in [docs/sample-report.html](docs/sample-report.html).
 
-The **yuga-bench** is an enterprise-grade security auditing solution that provides comprehensive compliance assessment for YugabyteDB clusters based on Center for Internet Security (CIS) benchmarks. This tool enables organizations to maintain robust security postures and meet compliance requirements across their distributed SQL infrastructure.
+## Quick start
 
-### ✨ Key Features
-
-- **🎯 Comprehensive Coverage**: Complete implementation of CIS benchmarks for YugabyteDB
-- **📊 Multiple Report Formats**: Professional HTML, JSON, CSV, and console outputs
-
-### 📋 Security Control Categories
-
-Our tool systematically evaluates your YugabyteDB deployment across eight critical security domains:
-
-| **Category** | **Controls** | **Focus Area** |
-|--------------|--------------|----------------|
-| 🔧 Installation and Patches | 15+ | Software integrity & updates |
-| 📁 Directory and File Permissions | 20+ | File system security |
-| 📝 Logging Monitoring and Auditing | 25+ | Audit trails & monitoring |
-| 👥 User Access and Authorization | 18+ | Identity management |
-| 🔐 Access Control and Password Policies | 22+ | Authentication security |
-| 🌐 Connection and Login | 12+ | Network security |
-| ⚙️ YugabyteDB Settings | 30+ | Database configuration |
-| 🎛️ Special Configuration Considerations | 10+ | Advanced security settings |
-
-## 🚀 Quick Start
-
-### Prerequisites
+Run it **on every node** of the universe (masters and tservers), like kube-bench on every
+Kubernetes node. Most checks are node-local; cluster-wide ones (1.3, 4.x, 5.x, 8.1) give
+the same answer on every node.
 
 ```bash
-# System Requirements
-Python 3.11+
-YugabyteDB 2.14+
-Network connectivity to YugabyteDB cluster
+# 1. Install (pick your architecture)
+curl -LO https://github.com/yugabyte/yuga-bench/releases/latest/download/yuga-bench_linux_amd64.tar.gz
+tar xzf yuga-bench_linux_amd64.tar.gz && sudo install yuga-bench /usr/local/bin/
+
+# 2. Run as root (needed for sudoers and other users' /proc entries)
+export YB_YSQL_PASSWORD='...'          # YSQL superuser password (or rely on local trust)
+sudo -E yuga-bench
+
+# 3. Produce an audit artefact
+sudo -E yuga-bench --format html --output /var/tmp/yuga-bench-$(hostname).html
 ```
 
-### Installation
+yuga-bench finds `yb-master` / `yb-tserver` processes itself, parses their command line and
+`--flagfile`, and derives every endpoint from the flags (web UI, YSQL bind address and Unix
+socket, YCQL bind address, master addresses, TLS certs). No configuration is needed for
+YugabyteDB Anywhere, `yugabyted` or manual deployments.
+
+### Credentials
+
+| What | How | Needed for |
+|---|---|---|
+| YSQL | `--ysql-user` (default `yugabyte`) and `$YB_YSQL_PASSWORD`, `$PGPASSWORD` or `--ysql-password-file`. Without a password yuga-bench uses the local Unix socket, which works with the default `local all yugabyte trust` rule. | Sections 3, 4, 5.7–5.9, 6, 7. A superuser gives complete results (`pg_authid`, `pg_hba_file_rules`). |
+| YCQL | `--ycql-user` and `$YB_YCQL_PASSWORD` or `--ycql-password-file` | 5.3, 5.4 when YCQL auth is on |
+| Web UI | Derived from flags; `--web-ca` or `--web-insecure-skip-verify` for HTTPS UIs | gflags, version, 1.3 |
+
+Passwords are never accepted on the command line and never written to reports.
+
+**Default-credential probes.** 5.2 and 5.7 follow the benchmark audit literally: they try to
+log in as `cassandra/cassandra` (YCQL) and `yugabyte/yugabyte` (YSQL). Use `--no-probes` if
+failed logins would trigger alerts or lockouts.
+
+### Results
+
+| State | Meaning |
+|---|---|
+| `PASS` | The control is satisfied. |
+| `FAIL` | The control is not satisfied (automated controls, or manual ones with an explicit pass/fail criterion such as a default password that works). |
+| `WARN` | Needs review: a manual control with findings, or evidence that could not be collected (the reason says why). |
+| `INFO` | Evidence collected for a manual control; a person must confirm it against policy. |
+| `SKIP` | Not applicable on this node (e.g. tserver checks on a master-only node). |
+
+The *automated compliance* score is the share of CIS "Automated" controls that `PASS`.
+
+### Useful flags
+
+```text
+--level 1|2               CIS profile (default 2 = Level 1 + Level 2)
+--check 3.1,5.6           only these sections/checks      --skip 8.1
+--skip-manual             only scored (automated) controls
+--format text|json|junit|csv|html   --output FILE         -v (show evidence)
+--exit-code 2             exit 2 if any check FAILs       --fail-on-warn
+--policy FILE             organisation policy overrides (see below)
+--config-dir DIR          use edited benchmark definitions without rebuilding
+--host-root /host         read a host filesystem mounted into a container
+--no-probes               no default-credential login attempts
+--skip-ysql / --skip-ycql
+```
+
+Subcommands: `yuga-bench list` (all checks and how each is audited),
+`yuga-bench policy` (default policy), `yuga-bench version`.
+
+## Organisation policy
+
+Many recommendations say "per your organization's policy". Those values live in a policy
+file instead of being hard-coded. `yuga-bench policy` prints the defaults (which follow the
+benchmark's recommended values). Override only what differs:
+
+```yaml
+# /etc/yuga-bench/policy.yaml
+log_destinations: [stderr, syslog]
+ysql_admin_roles: [postgres, yugabyte, yb_superuser, dba_admin]
+security_definer_allowlist: [audit.write_event]
+ycql_allowed_bind_addresses: [10.20.0.11]
+```
+
+See [examples/policy.example.yaml](examples/policy.example.yaml). Unknown keys are rejected so
+a typo cannot silently fall back to a default.
+
+## Running across a fleet
+
+**Ansible**
+
+```yaml
+- hosts: yugabyte
+  become: true
+  tasks:
+    - copy: {src: yuga-bench, dest: /usr/local/bin/yuga-bench, mode: "0755"}
+    - command: >
+        yuga-bench --format json --output /var/tmp/yuga-bench.json
+        --policy /etc/yuga-bench/policy.yaml --exit-code 0
+      environment: {YB_YSQL_PASSWORD: "{{ ysql_password }}"}
+    - fetch: {src: /var/tmp/yuga-bench.json, dest: "reports/{{ inventory_hostname }}.json", flat: true}
+```
+
+**Container** (host filesystem mounted read-only):
 
 ```bash
-# Clone the repository
-git clone git@github.com:yugabyte/yuga-bench.git
-cd yuga-bench
-
-# Install required packages
-make dev-install
+docker run --rm --net=host --pid=host -u 0 -v /:/host:ro \
+  -e YB_YSQL_PASSWORD yugabyte/yuga-bench --host-root /host
 ```
 
-### Basic Usage
+Commands such as `timedatectl` and `yb-admin` only run when yuga-bench runs in the host
+namespace; with `--host-root` those checks fall back to file/process evidence.
+
+## Coverage (CIS YugabyteDB Benchmark v2.0.0)
+
+| ID | Level | CIS status | Audit source | Recommendation |
+|---|---|---|---|---|
+| 1.1 | L1 | manual | `package_source` | Ensure packages are obtained from authorized repositories |
+| 1.2 | L1 | manual | `systemd_enabled` | Ensure systemd Service Files Are Enabled |
+| 1.3 | L1 | automated | `cluster_health` | Ensure Data Cluster Initialized Successfully |
+| 1.4 | L2 | manual | `yb_user_group` | Ensure a separate user and group exist for YugabyteDB |
+| 1.5 | L2 | automated | `supported_version` | Ensure latest version of YugabyteDB is installed |
+| 1.6 | L2 | automated | `non_root_process` | Ensure the YugabyteDB service is run as a non-root user |
+| 1.7 | L2 | manual | `time_sync` | Ensure clocks are synchronized on all nodes |
+| 2.1 | L1 | manual | `process_umask` | Ensure the file permissions mask is correct |
+| 3.1.1 | L1 | automated | `ysql:log_destination` | Ensure the log destinations are set correctly |
+| 3.1.2 | L1 | automated | `ysql:log_filename` | Ensure the filename pattern for log files is set correctly |
+| 3.1.3 | L1 | automated | `ysql:log_file_mode` | Ensure the log file permissions are set correctly |
+| 3.1.4 | L1 | automated | `ysql:log_truncate_on_rotation` | Ensure 'log_truncate_on_rotation' is enabled |
+| 3.1.5 | L1 | automated | `ysql:log_rotation_age` | Ensure the maximum log file lifetime is set correctly |
+| 3.1.6 | L1 | automated | `ysql:log_rotation_size` | Ensure the maximum log file size is set correctly |
+| 3.1.7 | L1 | manual | `ysql:syslog_facility` | Ensure the correct syslog facility is selected |
+| 3.1.8 | L1 | manual | `ysql:syslog_sequence_numbers` | Ensure syslog messages are not suppressed |
+| 3.1.9 | L1 | manual | `ysql:syslog_split_messages` | Ensure syslog messages are not lost due to size |
+| 3.1.10 | L1 | automated | `ysql:syslog_ident` | Ensure the program name for YugabyteDB syslog messages is correct |
+| 3.1.11 | L1 | automated | `ysql:log_min_messages` | Ensure the correct messages are written to the server log |
+| 3.1.12 | L1 | automated | `ysql:log_min_error_statement` | Ensure the correct YSQL statements generating errors are recorded |
+| 3.1.13 | L1 | automated | `ysql:debug_print_parse` | Ensure 'debug_print_parse' is disabled |
+| 3.1.14 | L1 | automated | `ysql:debug_print_rewritten` | Ensure 'debug_print_rewritten' is disabled |
+| 3.1.15 | L1 | automated | `ysql:debug_print_plan` | Ensure 'debug_print_plan' is disabled |
+| 3.1.16 | L1 | automated | `ysql:debug_pretty_print` | Ensure 'debug_pretty_print' is enabled |
+| 3.1.17 | L1 | automated | `ysql:log_connections` | Ensure 'log_connections' is enabled |
+| 3.1.18 | L1 | automated | `ysql:log_disconnections` | Ensure 'log_disconnections' is enabled |
+| 3.1.19 | L1 | automated | `ysql:log_error_verbosity` | Ensure 'log_error_verbosity' is set correctly |
+| 3.1.20 | L1 | automated | `ysql:log_hostname` | Ensure 'log_hostname' is set correctly |
+| 3.1.21 | L1 | automated | `log_line_prefix` | Ensure 'log_line_prefix' is set correctly |
+| 3.1.22 | L1 | automated | `ysql:log_statement` | Ensure 'log_statement' is set correctly |
+| 3.1.23 | L1 | automated | `ysql:log_timezone` | Ensure 'log_timezone' is set correctly |
+| 3.2 | L1 | automated | `pgaudit` | Ensure the YugabyteDB Audit Extension (pgAudit) is enabled |
+| 3.3 | L2 | manual | `gflag:tserver:ycql_enable_audit_log` | Ensure that auditing is enabled for YCQL |
+| 4.1 | L1 | manual | `sudo_config` | Ensure sudo is configured correctly |
+| 4.2 | L1 | manual | `admin_privileges` | Ensure excessive administrative privileges are revoked |
+| 4.3 | L1 | automated | `security_definer` | Ensure excessive function privileges are revoked |
+| 4.4 | L1 | manual | `dml_privileges` | Ensure excessive DML privileges are revoked |
+| 4.5 | L1 | manual | `rls` | Ensure Row Level Security (RLS) is configured correctly |
+| 5.1 | L2 | automated | `gflag:tserver:use_cassandra_authentication` | Ensure that authentication is enabled for YCQL interface of the YugabyteDB |
+| 5.2 | L2 | manual | `ycql_default_password` | Ensure that the default password changed for the cassandra role |
+| 5.3 | L2 | manual | `ycql_superusers` | Ensure the cassandra and superuser roles are separate |
+| 5.4 | L2 | manual | `ycql_roles` | Ensure there are no unnecessary roles or excessive privileges |
+| 5.5 | L2 | manual | `ycql_bind_address` | Ensure that YCQL only listens for network connections on authorized interfaces |
+| 5.6 | L1 | automated | `gflag:tserver:ysql_enable_auth` | Ensure ysql_enable_auth is set to true |
+| 5.7 | L1 | manual | `ysql_default_password` | Ensure the default password is changed for the yugabyte superuser |
+| 5.8 | L1 | manual | `hba_weak_methods` | Ensure HBA configuration prohibits weak authentication methods |
+| 5.9 | L1 | automated | `ysql:password_encryption` | Ensure password_encryption is set to scram-sha-256 |
+| 6.1 | L1 | manual | `hba_local` | Ensure login via "local" UNIX Domain Socket is configured correctly |
+| 6.2 | L1 | manual | `hba_host` | Ensure login via "host" TCP/IP Socket is configured correctly |
+| 7.1 | L1 | manual | `runtime_parameters` | Ensure security-relevant runtime GFlags are configured correctly |
+| 7.2 | L1 | automated | `tls_node_to_node` | Ensure TLS is enabled and configured correctly: server to server |
+| 7.3 | L1 | automated | `tls_client_to_server` | Ensure TLS is enabled and configured correctly: client to server |
+| 7.4 | L1 | manual | `pgcrypto` | Ensure the pgcrypto extension is installed and configured correctly |
+| 8.1 | L1 | manual | `backups` | Ensure base backups are configured and functional |
+
+`ysql:<name>` = YSQL run-time parameter, `gflag:<server>:<name>` = effective server flag,
+anything else = a Go check in [internal/checks](internal/checks).
+
+### Interpretation notes
+
+Where the benchmark text is ambiguous or inconsistent, yuga-bench makes the choice below and
+records it in the report's *Note* field.
+
+- **3.1.19 vs 7.1** — 3.1.19 requires `log_error_verbosity = verbose`; 7.1 accepts `default`
+  or `verbose`. 3.1.19 is applied by default (policy key `log_error_verbosity`).
+- **3.1.21 vs 7.1** — the required `log_line_prefix` is shown with `: ` in 3.1.21 and `; `
+  in 7.1. yuga-bench checks the required escapes (`%m %p %l %d %u %a %h`) and ignores separators.
+- **7.2** — the audit step shows `SHOW ssl`, which reflects client-to-server TLS (7.3).
+  yuga-bench checks the server-to-server flags from the remediation
+  (`use_node_to_node_encryption=true`, `allow_insecure_connections=false`) on masters and tservers.
+- **1.5** — "latest version" is evaluated as "a supported stable series" using
+  [cfg/releases.yaml](cfg/releases.yaml) (from the YugabyteDB release page). Whether it is the
+  newest patch of that series is left to the operator; keep `releases.yaml` current.
+- **3.1.10** — the benchmark gives no single correct `syslog_ident`; the generic default
+  `postgres` fails (policy keys `syslog_ident_disallowed`, `syslog_ident_regex`).
+- **4.3** — functions owned by extensions are excluded; approved functions go in
+  `security_definer_allowlist`.
+- **8.1** — only snapshot schedules visible through `yb-admin` are evaluated. Backups taken by
+  YugabyteDB Anywhere to external storage need a documented exception.
+
+## Development
 
 ```bash
-# Standard security assessment
-python yuga_bench.py \
-  --host your-yugabyte-host \
-  --port 5433 \
-  --user yugabyte \
-  --database yugabyte
-
-# Generate comprehensive HTML report
-python yuga_bench.py \
-  --host localhost \
-  --port 5433 \
-  --user yugabyte \
-  --database yugabyte \
-  --output-format html \
-  --output-file security-audit-$(date +%Y%m%d).html
+make test        # unit + scenario tests (fake /proc, fake web UI, fake YSQL/YCQL)
+make lint build  # gofmt, go vet, bin/yuga-bench
+make cross       # static linux/amd64 + linux/arm64 binaries in dist/
 ```
 
-### Command Line Reference
+Releases (`v*` tags) are built with goreleaser.
 
-| Parameter | Description | Example | Default |
-|-----------|-------------|---------|---------|
-| `--host` | YugabyteDB hostname/IP | `--host prod-yb-01.company.com` | `localhost` |
-| `--port` | Database port | `--port 5433` | `5433` |
-| `--database` | Target database | `--database production` | `yugabyte` |
-| `--user` | Database username | `--user audit_user` | `yugabyte` |
-| `--password` | Database password | `--password SecureP@ss123` | *prompted* |
-| `--profile-level` | Security profile | `--profile-level "Level 2"` | `Level 1` |
-| `--output-format` | Report format | `--output-format html` | `console` |
-| `--output-file` | Output destination | `--output-file /reports/audit.html` | *auto-generated* |
-| `--sections` | Specific sections | `--sections logging access_control` | *all sections* |
-| `--log-level` | Logging verbosity | `--log-level DEBUG` | `INFO` |
-| `--exclude-manual` | Skip manual checks | `--exclude-manual` | `false` |
-| `--fail-threshold` | Failure threshold | `--fail-threshold 5` | `0` |
+### End-to-end CI against real releases
 
-## 🔍 Troubleshooting
+[.github/workflows/ci.yml](.github/workflows/ci.yml) runs on every PR, on `master`, nightly and
+on demand:
 
-### Connection Problems
+1. **resolve** finds the newest Docker Hub image of each series in `YB_SERIES`
+   (`2025.2 2026.1 2026.2`). A series with no published image yet is skipped with a notice and
+   is picked up automatically once it ships.
+2. **e2e (series)** starts a stock `yugabyted` container and runs yuga-bench inside it. The
+   job fails if yuga-bench exits non-zero, a result is missing, YSQL/YCQL were not reached, the
+   version is not detected, or any check could not collect its evidence (`test/e2e verify`).
+   It then compares the run with the default profile of its release family (`test/e2e check`).
+3. **consistency** fails if a control FAILs on one release series but not another. The only
+   accepted differences are between release families whose default profiles disagree.
+
+**Default profiles** record the expected result of every control on a default single-node
+`yugabyted` install, one per release family, computed from repeated CI runs (all runs agreed):
+
+| Profile | Applies to | PASS | FAIL | Notes |
+|---|---|---|---|---|
+| [yugabyted-default-2025.yaml](test/e2e/profiles/yugabyted-default-2025.yaml) | 2025.x | 22 | 24 | servers run as root in the 2025.2 image (1.6 FAIL) |
+| [yugabyted-default-2026.yaml](test/e2e/profiles/yugabyted-default-2026.yaml) | 2026.x | 23 | 23 | servers run as non-root `yugabyte` (1.6 PASS) |
+
+A new series in a family (e.g. 2026.2) must match that family's profile, so a regression in
+the default posture fails CI. When a check or a YugabyteDB default changes on purpose,
+regenerate the profile from a run's artifacts and review the diff:
+
 ```bash
-# Test connectivity
-telnet your-yugabyte-host 5433
-
-# Verify credentials
-psql -h your-yugabyte-host -p 5433 -U yugabyte -d yugabyte -c "SELECT version();"
-
-# Check YugabyteDB status
-yugabyted status --base_dir=/path/to/yb-data
+gh run download <run-id> -p 'e2e-*' -D reports
+go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/yugabyted-default-2026.yaml reports/*/report.json
 ```
 
-### Permission Issues
-```sql
--- Grant required permissions
-GRANT CONNECT ON DATABASE yugabyte TO audit_user;
-GRANT SELECT ON ALL TABLES IN SCHEMA information_schema TO audit_user;
-GRANT SELECT ON pg_settings TO audit_user;
+A new release family (2027) needs a new profile before CI passes for it.
+
+### Layout
+
+```text
+cmd/yuga-bench/        main
+cfg/                   embedded benchmark definitions (kube-bench style)
+  config.yaml          YugabyteDB version -> benchmark mapping
+  releases.yaml        release support timeline (check 1.5)
+  cis-2.0/controls.yaml  checks: id, title, level, type, audit source, tests, remediation
+  cis-2.0/policy.yaml    default organisation policy
+internal/bench         model, YAML loader, test operators, policy, report types
+internal/collect       process/gflag discovery, YSQL (pgx), YCQL (yugabyte/gocql), OS facts
+internal/checks        runner + builtin checks
+internal/report        text, JSON, JUnit, CSV, HTML
+internal/e2e, test/e2e CI harness: image resolution, run verification, consistency, profiles
 ```
 
-## 📚 Additional Resources
+### Adding or changing a check
 
-- **[YugabyteDB Security Documentation](https://docs.yugabyte.com/latest/secure/)**
-- **[CIS Benchmarks Official Site](https://www.cisecurity.org/cis-benchmarks)**
+A check that compares one setting or flag needs only YAML:
 
-## ❓ Need Help?
+```yaml
+- id: "3.1.17"
+  text: Ensure 'log_connections' is enabled
+  type: automated
+  level: 1
+  targets: [tserver]
+  audit: {setting: log_connections}     # or: gflag: {server: tserver, name: ysql_enable_auth}
+  tests:
+    test_items:
+      - compare: {op: eq, value: "on"}  # eq noteq in notin has nothave regex gt gte lt lte
+  remediation: Set --ysql_pg_conf_csv="log_connections='on'".
+```
 
-* You can ask questions, find answers, and help others on our Community [Slack](https://communityinviter.com/apps/yugabyte-db/register), [Forum](https://forum.yugabyte.com), [Stack Overflow](https://stackoverflow.com/questions/tagged/yugabyte-db), as well as Twitter [@Yugabyte](https://twitter.com/yugabyte)
+Anything else is a Go function registered with `register("name", fn)` in
+`internal/checks` and referenced as `audit: {builtin: name}`. A new CIS benchmark version is a
+new `cfg/cis-X.Y/` directory plus an entry in `cfg/config.yaml`.
 
-* Please use [GitHub issues](https://github.com/yugabyte/yuga-bench/issues) to report issues or request new features.
+## A note on CIS content
 
-## 🤝 Contribute
+CIS terms of use do not allow redistributing benchmark documents. This repository contains
+recommendation numbers and titles (as kube-bench does) and short paraphrased audit and
+remediation text, not the benchmark prose. Get the authoritative PDF from CIS WorkBench.
 
-As an an open-source project with a strong focus on the user community, we welcome contributions as GitHub pull requests. See our [Contributor Guides](https://docs.yugabyte.com/preview/contribute/) to get going. Discussions and RFCs for features happen on the design discussions section of our [Forum](https://forum.yugabyte.com).
+## Support
 
-## 📄 License
+Report issues at https://github.com/yugabyte/yuga-bench/issues. Questions:
+[YugabyteDB community Slack](https://communityinviter.com/apps/yugabyte-db/register) or the
+[forum](https://forum.yugabyte.com).
 
-Source code in this repository is variously licensed under the Apache License 2.0. A copy of each license can be found in the [licenses](LICENSE) directory.
+## License
 
-## YUGA-BENCH CIS Benchmark Sample HTML Report
-[YUGABYTEDB-CIS-REPORT](https://github.com/yugabyte/yuga-bench)
+Apache License 2.0, see [LICENSE](LICENSE).

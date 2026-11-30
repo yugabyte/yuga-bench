@@ -1,0 +1,35 @@
+# goreleaser release --clean   (on tags vX.Y.Z)
+version: 2
+project_name: yuga-bench
+builds:
+  - main: ./cmd/yuga-bench
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w
+      - -X github.com/yugabyte/yuga-bench/internal/cli.Version={{.Version}}
+      - -X github.com/yugabyte/yuga-bench/internal/cli.Commit={{.ShortCommit}}
+      - -X github.com/yugabyte/yuga-bench/internal/cli.Date={{.Date}}
+archives:
+  - formats: [tar.gz]
+    # Stable name so .../releases/latest/download/yuga-bench_linux_amd64.tar.gz works.
+    name_template: "{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md, examples/*]
+checksum:
+  name_template: checksums.txt
+nfpms:
+  - package_name: yuga-bench
+    vendor: Yugabyte, Inc.
+    homepage: https://github.com/yugabyte/yuga-bench
+    maintainer: Yugabyte <info@yugabyte.com>
+    description: CIS YugabyteDB Benchmark checker
+    license: Apache-2.0
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    contents:
+      - src: examples/policy.example.yaml
+        dst: /usr/share/yuga-bench/policy.example.yaml
+changelog:
+  sort: asc

@@ -1,0 +1,111 @@
+name: ci
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+  # Nightly run against the newest image of each series, so a new YugabyteDB
+  # release that changes defaults (or breaks yuga-bench) is caught quickly.
+  schedule:
+    - cron: "17 3 * * *"
+
+permissions:
+  contents: read
+
+env:
+  # Release series to test. The newest published image of each is resolved
+  # from Docker Hub at run time; a series with no image yet (e.g. 2026.2
+  # before GA) is skipped with a notice and picked up automatically later.
+  YB_SERIES: "2025.2 2026.1 2026.2"
+  # One default profile per release family (applies_to in each file).
+  PROFILES: test/e2e/profiles
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make lint
+      - run: make test
+      - run: make cross
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yuga-bench-linux-${{ github.run_attempt }}
+          path: dist/
+
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.r.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - id: r
+        run: echo "matrix=$(go run ./test/e2e resolve $YB_SERIES)" >> "$GITHUB_OUTPUT"
+
+  # Run yuga-bench inside a stock single-node YugabyteDB container per series.
+  e2e:
+    needs: [test, resolve]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    name: e2e (${{ matrix.series }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o yuga-bench ./cmd/yuga-bench
+      - name: Start ${{ matrix.image }}
+        run: |
+          docker run -d --name yb "${{ matrix.image }}" bin/yugabyted start --background=false
+          for i in $(seq 1 60); do
+            if docker exec yb bash -c 'bin/ysqlsh -h "$(hostname -i)" -c "select 1"' >/dev/null 2>&1 &&
+               docker exec yb bash -c 'bin/ycqlsh "$(hostname -i)" -e "describe keyspaces"' >/dev/null 2>&1; then
+              echo "YugabyteDB is up after $((i*5))s"; exit 0
+            fi
+            sleep 5
+          done
+          docker logs yb | tail -50
+          echo "::error::YugabyteDB did not become ready"; exit 1
+      - name: Run yuga-bench
+        run: |
+          mkdir -p out
+          docker cp yuga-bench yb:/tmp/yuga-bench
+          # No --exit-code: any non-zero exit means yuga-bench itself broke.
+          docker exec yb /tmp/yuga-bench --no-color -v | tee out/report.txt
+          docker exec yb /tmp/yuga-bench --format json --output /tmp/report.json
+          docker exec yb /tmp/yuga-bench --format html --output /tmp/report.html
+          docker cp yb:/tmp/report.json out/report.json
+          docker cp yb:/tmp/report.html out/report.html
+      - name: Verify the run did not break
+        run: go run ./test/e2e verify -series "${{ matrix.series }}" out/report.json
+      - name: Check against the default profile for ${{ matrix.series }}
+        run: go run ./test/e2e check -profiles "$PROFILES" out/report.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-${{ matrix.series }}-${{ github.run_attempt }}
+          path: out/
+
+  # Failed controls must be the same on every release series, except where
+  # the default profiles of different release families document a change.
+  consistency:
+    needs: e2e
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: e2e-*-${{ github.run_attempt }}
+          path: reports
+      - run: go run ./test/e2e consistency -profiles "$PROFILES" reports/*/report.json
