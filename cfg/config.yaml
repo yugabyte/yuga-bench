@@ -1,0 +1,19 @@
+# Maps YugabyteDB release series to the CIS benchmark that covers them.
+# The first matching rule wins. "min" is inclusive and compared per series
+# (YYYY.N for stable releases, 2.N for older ones).
+default_benchmark: cis-2.0
+
+benchmarks:
+  cis-2.0:
+    title: CIS YugabyteDB Benchmark v2.0.0
+    file: cis-2.0/controls.yaml
+    policy: cis-2.0/policy.yaml
+
+version_mapping:
+  - min: "2024.1"
+    benchmark: cis-2.0
+  # CIS YugabyteDB 2.x Benchmark v1.0.0 covered the 2.x series. Its content is
+  # not shipped; v2.0.0 is the closest match and is used with a warning.
+  - min: "2.0"
+    benchmark: cis-2.0
+    warning: "YugabyteDB 2.x is end of life; CIS v2.0.0 checks are applied, some may not apply to this release."

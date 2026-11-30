@@ -1,0 +1,793 @@
+package checks
+
+import (
+	"context"
+	"crypto/md5" //nolint:gosec // reproducing PostgreSQL's md5 password hash format
+	"encoding/hex"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/yugabyte/yuga-bench/internal/bench"
+	"github.com/yugabyte/yuga-bench/internal/collect"
+)
+
+func init() {
+	register("log_line_prefix", checkLogLinePrefix)
+	register("pgaudit", checkPgaudit)
+	register("admin_privileges", checkAdminPrivileges)
+	register("security_definer", checkSecurityDefiner)
+	register("dml_privileges", checkDMLPrivileges)
+	register("rls", checkRLS)
+	register("ysql_default_password", checkYSQLDefaultPassword)
+	register("hba_weak_methods", checkHBAWeak)
+	register("hba_local", checkHBALocal)
+	register("hba_host", checkHBAHost)
+	register("runtime_parameters", checkRuntimeParameters)
+	register("tls_client_to_server", checkTLSClient)
+	register("pgcrypto", checkPgcrypto)
+}
+
+// missingEscapes returns the required log_line_prefix escapes not present in
+// prefix. Escapes may carry padding, e.g. %-10u.
+func missingEscapes(prefix string, required []string) []string {
+	var missing []string
+	for _, esc := range required {
+		letter := strings.TrimPrefix(esc, "%")
+		re := regexp.MustCompile(`%-?[0-9]*` + regexp.QuoteMeta(letter))
+		if !re.MatchString(prefix) {
+			missing = append(missing, esc)
+		}
+	}
+	return missing
+}
+
+// 3.1.21
+func checkLogLinePrefix(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	v, err := env.Setting(ctx, "log_line_prefix")
+	if err != nil {
+		return unavailable("YSQL", err)
+	}
+	req := env.Policy.Strings("log_line_prefix_escapes")
+	o := Outcome{Actual: v.Text, Expected: "contains " + strings.Join(req, " "), Source: "ysql:log_line_prefix"}
+	if m := missingEscapes(v.Text, req); len(m) > 0 {
+		o.State, o.Reason = bench.Fail, fmt.Sprintf("log_line_prefix %q is missing %s", v.Text, strings.Join(m, " "))
+		return o
+	}
+	o.State, o.Reason = bench.Pass, fmt.Sprintf("log_line_prefix %q contains all required escapes", v.Text)
+	return o
+}
+
+// pgauditClasses resolves a pgaudit.log value ("all, -misc") to a class set.
+func pgauditClasses(v string) map[string]bool {
+	all := []string{"read", "write", "function", "role", "ddl", "misc", "misc_set"}
+	set := map[string]bool{}
+	for _, part := range strings.Split(strings.ToLower(v), ",") {
+		part = strings.Trim(strings.TrimSpace(part), `'"`)
+		neg := strings.HasPrefix(part, "-")
+		part = strings.TrimPrefix(part, "-")
+		var cls []string
+		if part == "all" {
+			cls = all
+		} else if part != "" && part != "none" {
+			cls = []string{part}
+		}
+		for _, c := range cls {
+			set[c] = !neg
+		}
+	}
+	return set
+}
+
+// 3.2
+func checkPgaudit(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	spl, err := env.Setting(ctx, "shared_preload_libraries")
+	if err != nil {
+		return unavailable("YSQL", err)
+	}
+	logv, _ := env.Setting(ctx, "pgaudit.log")
+	ev := []string{"shared_preload_libraries = " + spl.Text, "pgaudit.log = " + orNotSet(logv)}
+	if rows, err := env.YSQL.Query(ctx, "", `SELECT extversion FROM pg_extension WHERE extname = 'pgaudit'`); err == nil {
+		if len(rows) == 0 {
+			ev = append(ev, "pgaudit extension not created in the default database (CREATE EXTENSION pgaudit)")
+		} else {
+			ev = append(ev, "pgaudit extension version "+rows[0]["extversion"])
+		}
+	}
+	var problems []string
+	loaded := false
+	for _, lib := range strings.Split(spl.Text, ",") {
+		if strings.EqualFold(strings.Trim(strings.TrimSpace(lib), `'"`), "pgaudit") {
+			loaded = true
+		}
+	}
+	if !loaded {
+		problems = append(problems, "pgaudit is not in shared_preload_libraries")
+	}
+	classes := pgauditClasses(logv.Text)
+	var missing []string
+	for _, c := range env.Policy.Strings("pgaudit_required_classes") {
+		if !classes[strings.ToLower(c)] {
+			missing = append(missing, strings.ToUpper(c))
+		}
+	}
+	if len(missing) > 0 {
+		problems = append(problems, "pgaudit.log does not include "+strings.Join(missing, ", "))
+	}
+	o := Outcome{Evidence: ev, Actual: orNotSet(logv), Expected: "pgaudit preloaded; pgaudit.log ⊇ " + strings.ToUpper(strings.Join(env.Policy.Strings("pgaudit_required_classes"), ", "))}
+	if len(problems) > 0 {
+		o.State, o.Reason = bench.Fail, strings.Join(problems, "; ")
+		return o
+	}
+	o.State, o.Reason = bench.Pass, "pgAudit is loaded and logs the required statement classes"
+	return o
+}
+
+func orNotSet(v bench.Value) string {
+	if !v.Set {
+		return "<not set>"
+	}
+	return v.Text
+}
+
+// 4.2
+func checkAdminPrivileges(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	rows, err := env.YSQL.Query(ctx, "", `
+		SELECT rolname,
+		       concat_ws(',',
+		         CASE WHEN rolsuper THEN 'SUPERUSER' END,
+		         CASE WHEN rolcreaterole THEN 'CREATEROLE' END,
+		         CASE WHEN rolcreatedb THEN 'CREATEDB' END,
+		         CASE WHEN rolreplication THEN 'REPLICATION' END,
+		         CASE WHEN rolbypassrls THEN 'BYPASSRLS' END) AS attrs,
+		       rolcanlogin::text AS canlogin
+		FROM pg_roles
+		WHERE rolname !~ '^pg_'
+		  AND (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
+		ORDER BY rolname`)
+	if err != nil {
+		return unavailable("pg_roles", err)
+	}
+	allowed := env.Policy.Strings("ysql_admin_roles")
+	var ev, extra []string
+	for _, r := range rows {
+		line := fmt.Sprintf("%s: %s (login=%s)", r["rolname"], r["attrs"], r["canlogin"])
+		ev = append(ev, line)
+		if !contains(allowed, r["rolname"]) {
+			extra = append(extra, line)
+		}
+	}
+	if len(extra) > 0 {
+		return warn(fmt.Sprintf("%d role(s) outside ysql_admin_roles hold administrative attributes; confirm each is required.", len(extra)), capList(extra, 50)...)
+	}
+	return pass("Only approved roles hold administrative attributes.", capList(ev, 50)...)
+}
+
+// forEachDB runs fn for every connectable database.
+func forEachDB(ctx context.Context, env *Env, fn func(db string) error) ([]string, error) {
+	dbs, err := env.Databases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var errs []string
+	for _, db := range dbs {
+		if err := fn(db); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", db, err))
+		}
+	}
+	return errs, nil
+}
+
+// 4.3
+func checkSecurityDefiner(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	allow := env.Policy.Strings("security_definer_allowlist")
+	var bad, ok []string
+	errs, err := forEachDB(ctx, env, func(db string) error {
+		rows, err := env.YSQL.Query(ctx, db, `
+			SELECT n.nspname || '.' || p.proname AS fn,
+			       pg_get_function_identity_arguments(p.oid) AS args,
+			       pg_get_userbyid(p.proowner) AS owner,
+			       COALESCE(array_to_string(p.proacl, ' '), '<default: PUBLIC EXECUTE>') AS acl
+			FROM pg_proc p
+			JOIN pg_namespace n ON n.oid = p.pronamespace
+			WHERE p.prosecdef
+			  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+			  AND NOT EXISTS (SELECT 1 FROM pg_depend d
+			                  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+			ORDER BY 1`)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			line := fmt.Sprintf("%s: %s(%s) owner=%s acl=%s", db, r["fn"], r["args"], r["owner"], r["acl"])
+			if contains(allow, r["fn"]) {
+				ok = append(ok, line+" [allowlisted]")
+			} else {
+				bad = append(bad, line)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return unavailable("database list", err)
+	}
+	ev := append(capList(bad, 50), ok...)
+	for _, e := range errs {
+		ev = append(ev, "error: "+e)
+	}
+	if len(bad) > 0 {
+		return fail(fmt.Sprintf("%d SECURITY DEFINER function(s) not in security_definer_allowlist", len(bad)), ev...)
+	}
+	if len(errs) > 0 {
+		return warn("could not inspect every database", ev...)
+	}
+	return pass("No unapproved SECURITY DEFINER functions.", ev...)
+}
+
+// 4.4
+func checkDMLPrivileges(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	var grants, public []string
+	errs, err := forEachDB(ctx, env, func(db string) error {
+		rows, err := env.YSQL.Query(ctx, db, `
+			SELECT n.nspname || '.' || c.relname AS tbl,
+			       CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+			       string_agg(DISTINCT a.privilege_type, ',') AS privs
+			FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			CROSS JOIN LATERAL aclexplode(c.relacl) a
+			WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f')
+			  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+			  AND n.nspname NOT LIKE 'pg_toast%'
+			  AND a.grantee <> c.relowner
+			  AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+			  AND NOT COALESCE((SELECT rolsuper FROM pg_roles r WHERE r.oid = a.grantee), false)
+			GROUP BY 1, 2
+			ORDER BY 1, 2`)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			line := fmt.Sprintf("%s: %s -> %s [%s]", db, r["tbl"], r["grantee"], r["privs"])
+			if r["grantee"] == "PUBLIC" {
+				public = append(public, line)
+			} else {
+				grants = append(grants, line)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return unavailable("database list", err)
+	}
+	ev := append(capList(public, 30), capList(grants, 50)...)
+	for _, e := range errs {
+		ev = append(ev, "error: "+e)
+	}
+	switch {
+	case len(public) > 0:
+		return fail(fmt.Sprintf("%d table(s) grant DML to PUBLIC", len(public)), ev...)
+	case len(grants) > 0:
+		return warn(fmt.Sprintf("%d non-owner DML grant(s); review each with the application owner", len(grants)), ev...)
+	case len(errs) > 0:
+		return warn("could not inspect every database", ev...)
+	}
+	return pass("No DML privileges granted to non-owner, non-superuser roles.", ev...)
+}
+
+// 4.5
+func checkRLS(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	required := env.Policy.Strings("rls_required_tables")
+	enabled := map[string]bool{}
+	var ev []string
+	errs, err := forEachDB(ctx, env, func(db string) error {
+		rows, err := env.YSQL.Query(ctx, db, `
+			SELECT n.nspname || '.' || c.relname AS tbl,
+			       c.relforcerowsecurity::text AS forced,
+			       (SELECT count(*) FROM pg_policy p WHERE p.polrelid = c.oid)::text AS policies
+			FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE c.relrowsecurity
+			ORDER BY 1`)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			enabled[r["tbl"]] = true
+			ev = append(ev, fmt.Sprintf("%s: %s RLS enabled (forced=%s, policies=%s)", db, r["tbl"], r["forced"], r["policies"]))
+		}
+		return nil
+	})
+	if err != nil {
+		return unavailable("database list", err)
+	}
+	var problems []string
+	for _, t := range required {
+		if !enabled[t] {
+			problems = append(problems, fmt.Sprintf("required table %s does not have RLS enabled", t))
+		}
+	}
+	rows, qerr := env.YSQL.Query(ctx, "", `SELECT rolname FROM pg_roles WHERE rolbypassrls AND NOT rolsuper AND rolname !~ '^pg_' ORDER BY 1`)
+	var bypass []string
+	if qerr == nil {
+		allowed := env.Policy.Strings("ysql_admin_roles")
+		for _, r := range rows {
+			if !contains(allowed, r["rolname"]) {
+				bypass = append(bypass, r["rolname"])
+			}
+		}
+	}
+	if len(bypass) > 0 {
+		ev = append(ev, "non-superuser roles with BYPASSRLS: "+strings.Join(bypass, ", "))
+	}
+	for _, e := range errs {
+		ev = append(ev, "error: "+e)
+	}
+	ev = capList(ev, 60)
+	switch {
+	case len(problems) > 0:
+		return fail(strings.Join(problems, "; "), ev...)
+	case len(bypass) > 0:
+		return warn("Non-superuser roles can bypass RLS; confirm they are authorized.", ev...)
+	case len(enabled) == 0:
+		return info("No tables use RLS. Confirm with the data owner that none require it (list them in rls_required_tables).", ev...)
+	}
+	return info(fmt.Sprintf("%d table(s) use RLS; review policies against business requirements.", len(enabled)), ev...)
+}
+
+// md5Password is PostgreSQL's stored md5 hash: "md5" + md5(password || user).
+func md5Password(user, password string) string {
+	sum := md5.Sum([]byte(password + user)) //nolint:gosec
+	return "md5" + hex.EncodeToString(sum[:])
+}
+
+// 5.7
+func checkYSQLDefaultPassword(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	var ev, problems []string
+	authOn := ""
+	if s := env.Node.TServer; s != nil {
+		if v, _, ok := s.Flag("ysql_enable_auth"); ok {
+			authOn = v
+		}
+	}
+	if authOn != "" && !isTrue(authOn) {
+		problems = append(problems, "ysql_enable_auth=false: YSQL accepts connections without any password (see 5.6)")
+	}
+	checkedSomething := false
+	if env.YSQL != nil {
+		rows, err := env.YSQL.Query(ctx, "", `SELECT rolname, COALESCE(rolpassword, '') AS pw FROM pg_authid WHERE rolname = 'yugabyte'`)
+		if err != nil {
+			ev = append(ev, "pg_authid not readable (connect as a superuser to inspect the stored hash): "+err.Error())
+		} else if len(rows) == 1 {
+			checkedSomething = true
+			pw := rows[0]["pw"]
+			switch {
+			case pw == "":
+				problems = append(problems, "the yugabyte role has no password set")
+			case pw == md5Password("yugabyte", "yugabyte"):
+				problems = append(problems, "the yugabyte role's stored MD5 hash matches the default password")
+			case strings.HasPrefix(pw, "SCRAM-SHA-256$"):
+				ev = append(ev, "yugabyte role password stored as SCRAM-SHA-256 (cannot be compared offline)")
+			default:
+				ev = append(ev, "yugabyte role password hash does not match the default")
+			}
+		}
+	}
+	if env.Probes {
+		for _, cred := range env.Policy.Strings("ysql_default_credentials") {
+			user, pass, _ := strings.Cut(cred, ":")
+			okLogin, err := env.YSQL0().ProbeLogin(ctx, user, pass)
+			switch {
+			case err != nil:
+				ev = append(ev, fmt.Sprintf("login probe as %s failed to run: %v", user, err))
+			case okLogin:
+				checkedSomething = true
+				problems = append(problems, fmt.Sprintf("login as %s with the default password succeeded over TCP", user))
+			default:
+				checkedSomething = true
+				ev = append(ev, fmt.Sprintf("login as %s with the default password was rejected", user))
+			}
+		}
+	} else {
+		ev = append(ev, "login probes disabled (--no-probes)")
+	}
+	if len(problems) > 0 {
+		return fail(strings.Join(problems, "; "), ev...)
+	}
+	if !checkedSomething {
+		return warn("could not verify the yugabyte password (no superuser YSQL access and probes unavailable)", ev...)
+	}
+	return pass("The yugabyte superuser does not use the default password.", ev...)
+}
+
+// YSQL0 returns the YSQL client or a stub that reports the connection error.
+func (e *Env) YSQL0() collect.YSQL {
+	if e.YSQL != nil {
+		return e.YSQL
+	}
+	return errYSQL{e.YSQLErr}
+}
+
+type errYSQL struct{ err error }
+
+func (e errYSQL) Query(context.Context, string, string, ...any) ([]collect.Row, error) {
+	return nil, e.error()
+}
+func (e errYSQL) Databases(context.Context) ([]string, error) { return nil, e.error() }
+func (e errYSQL) ProbeLogin(context.Context, string, string) (bool, error) {
+	return false, e.error()
+}
+func (e errYSQL) Describe() string { return "unavailable" }
+func (e errYSQL) error() error {
+	if e.err == nil {
+		return fmt.Errorf("YSQL not connected")
+	}
+	return e.err
+}
+
+// HBARule is one pg_hba entry.
+type HBARule struct {
+	Line     string
+	Type     string
+	Database string
+	User     string
+	Address  string
+	Method   string
+	Error    string
+}
+
+func (r HBARule) String() string {
+	addr := r.Address
+	if addr == "" {
+		addr = "-"
+	}
+	s := fmt.Sprintf("line %s: %s %s %s %s %s", r.Line, r.Type, r.Database, r.User, addr, r.Method)
+	if r.Error != "" {
+		s += " (error: " + r.Error + ")"
+	}
+	return s
+}
+
+func hbaRules(ctx context.Context, env *Env) ([]HBARule, string, error) {
+	if env.YSQL != nil {
+		rows, err := env.YSQL.Query(ctx, "", `
+			SELECT line_number::text AS line, type,
+			       COALESCE(array_to_string(database, ','), '') AS database,
+			       COALESCE(array_to_string(user_name, ','), '') AS user_name,
+			       COALESCE(address, '') AS address,
+			       COALESCE(auth_method, '') AS auth_method,
+			       COALESCE(error, '') AS error
+			FROM pg_hba_file_rules ORDER BY line_number`)
+		if err == nil {
+			var out []HBARule
+			for _, r := range rows {
+				out = append(out, HBARule{Line: r["line"], Type: r["type"], Database: r["database"],
+					User: r["user_name"], Address: r["address"], Method: r["auth_method"], Error: r["error"]})
+			}
+			return out, "pg_hba_file_rules", nil
+		}
+	}
+	// Fall back to the ysql_hba.conf file written by the tserver.
+	if s := env.Node.TServer; s != nil {
+		dirs, _, _ := s.Flag("fs_data_dirs")
+		for _, d := range strings.Split(dirs, ",") {
+			d = strings.TrimSpace(d)
+			if d == "" {
+				continue
+			}
+			p := d + "/pg_data/ysql_hba.conf"
+			if data, err := env.Node.Host.ReadFile(p); err == nil {
+				return ParseHBA(string(data)), p, nil
+			}
+		}
+	}
+	if env.YSQLErr != nil {
+		return nil, "", env.YSQLErr
+	}
+	return nil, "", fmt.Errorf("pg_hba_file_rules not readable (requires superuser) and ysql_hba.conf not found")
+}
+
+// ParseHBA parses pg_hba.conf text.
+func ParseHBA(text string) []HBARule {
+	var out []HBARule
+	for i, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		f := strings.Fields(line)
+		if len(f) < 4 {
+			continue
+		}
+		r := HBARule{Line: fmt.Sprint(i + 1), Type: f[0], Database: f[1], User: f[2]}
+		rest := f[3:]
+		if r.Type != "local" {
+			if len(rest) < 2 {
+				continue
+			}
+			r.Address, rest = rest[0], rest[1:]
+			// address + netmask form
+			if len(rest) >= 2 && regexp.MustCompile(`^\d+\.\d+\.\d+\.\d+$`).MatchString(rest[0]) {
+				r.Address += "/" + rest[0]
+				rest = rest[1:]
+			}
+		}
+		r.Method = rest[0]
+		out = append(out, r)
+	}
+	return out
+}
+
+func isYugabyteOnly(user string) bool {
+	u := strings.Trim(strings.TrimSpace(user), "{}")
+	return u == "yugabyte"
+}
+
+// 5.8
+func checkHBAWeak(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	rules, src, err := hbaRules(ctx, env)
+	if err != nil {
+		return unavailable("HBA rules", err)
+	}
+	var bad, ev []string
+	for _, r := range rules {
+		ev = append(ev, r.String())
+		m := strings.ToLower(r.Method)
+		switch {
+		case m == "md5" || m == "password":
+			bad = append(bad, r.String())
+		case m == "trust" && !(r.Type == "local" && isYugabyteOnly(r.User)):
+			bad = append(bad, r.String())
+		}
+	}
+	o := Outcome{Source: src, Evidence: ev}
+	if len(bad) > 0 {
+		o.State, o.Reason = bench.Fail, fmt.Sprintf("%d HBA rule(s) use trust/md5/password: %s", len(bad), strings.Join(bad, "; "))
+		return o
+	}
+	o.State, o.Reason = bench.Pass, "No HBA rule uses a weak authentication method."
+	return o
+}
+
+// 6.1
+func checkHBALocal(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	rules, src, err := hbaRules(ctx, env)
+	if err != nil {
+		return unavailable("HBA rules", err)
+	}
+	var ev, bad []string
+	for _, r := range rules {
+		if r.Type != "local" {
+			continue
+		}
+		ev = append(ev, r.String())
+		m := strings.ToLower(r.Method)
+		if (m == "trust" && !isYugabyteOnly(r.User)) || m == "password" || m == "md5" {
+			bad = append(bad, r.String())
+		}
+	}
+	o := Outcome{Source: src, Evidence: ev}
+	switch {
+	case len(bad) > 0:
+		o.State, o.Reason = bench.Fail, "local (Unix socket) rules allow weak authentication: "+strings.Join(bad, "; ")
+	case len(ev) == 0:
+		o.State, o.Reason = bench.Info, "No 'local' HBA rules: Unix socket logins are rejected."
+	default:
+		o.State, o.Reason = bench.Info, "Review the 'local' HBA rules; peer/scram-sha-256/cert are expected."
+	}
+	return o
+}
+
+// 6.2
+func checkHBAHost(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	rules, src, err := hbaRules(ctx, env)
+	if err != nil {
+		return unavailable("HBA rules", err)
+	}
+	var ev, bad, weak []string
+	hostssl := false
+	for _, r := range rules {
+		if !strings.HasPrefix(r.Type, "host") {
+			continue
+		}
+		ev = append(ev, r.String())
+		if r.Type == "hostssl" {
+			hostssl = true
+		}
+		switch strings.ToLower(r.Method) {
+		case "trust", "password", "ident":
+			bad = append(bad, r.String())
+		case "md5":
+			weak = append(weak, r.String())
+		}
+	}
+	o := Outcome{Source: src, Evidence: ev}
+	switch {
+	case len(bad) > 0:
+		o.State, o.Reason = bench.Fail, "TCP rules use trust/password/ident: "+strings.Join(bad, "; ")
+	case len(weak) > 0:
+		o.State, o.Reason = bench.Warn, "TCP rules use md5 (replace with scram-sha-256): "+strings.Join(weak, "; ")
+	case !hostssl && len(ev) > 0:
+		o.State, o.Reason = bench.Warn, "No hostssl rules: TCP logins are not required to use TLS."
+	default:
+		o.State, o.Reason = bench.Info, "TCP HBA rules use strong methods; review addresses and roles against policy."
+	}
+	return o
+}
+
+type paramRule struct {
+	name string
+	desc string
+	ok   func(v string, p bench.Policy) bool
+}
+
+func eqRule(name, want string) paramRule {
+	return paramRule{name, want, func(v string, _ bench.Policy) bool { return strings.EqualFold(strings.TrimSpace(v), want) }}
+}
+
+var runtimeRules = []paramRule{
+	eqRule("ignore_system_indexes", "off"),
+	eqRule("jit_debugging_support", "off"),
+	eqRule("jit_profiling_support", "off"),
+	eqRule("log_connections", "on"),
+	eqRule("log_disconnections", "on"),
+	eqRule("allow_system_table_mods", "off"),
+	eqRule("logging_collector", "on"),
+	{"shared_preload_libraries", "includes pgaudit", func(v string, _ bench.Policy) bool {
+		return contains(splitCSV(v), "pgaudit")
+	}},
+	eqRule("password_encryption", "scram-sha-256"),
+	eqRule("ssl", "on"),
+	eqRule("log_hostname", "off"),
+	{"log_line_prefix", "includes required escapes", func(v string, p bench.Policy) bool {
+		return len(missingEscapes(v, p.Strings("log_line_prefix_escapes"))) == 0
+	}},
+	{"log_statement", "ddl, mod or all", func(v string, _ bench.Policy) bool {
+		return contains([]string{"ddl", "mod", "all"}, strings.ToLower(v))
+	}},
+	{"log_error_verbosity", "default or verbose", func(v string, _ bench.Policy) bool {
+		return contains([]string{"default", "verbose"}, strings.ToLower(v))
+	}},
+	{"session_preload_libraries", "empty", func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
+	{"local_preload_libraries", "empty", func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
+}
+
+// 7.1
+func checkRuntimeParameters(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	names := []string{"ssl_ciphers", "log_min_duration_statement"}
+	for _, r := range runtimeRules {
+		names = append(names, r.name)
+	}
+	rows, err := env.YSQL.Query(ctx, "", `SELECT name, setting, context FROM pg_settings WHERE name = ANY($1) ORDER BY name`, names)
+	if err != nil {
+		return unavailable("pg_settings", err)
+	}
+	got := map[string]collect.Row{}
+	for _, r := range rows {
+		got[r["name"]] = r
+	}
+	var ev, bad []string
+	for _, rule := range runtimeRules {
+		r, ok := got[rule.name]
+		if !ok {
+			ev = append(ev, fmt.Sprintf("%s: not present in this release", rule.name))
+			continue
+		}
+		status := "ok"
+		if !rule.ok(r["setting"], env.Policy) {
+			status = "MISMATCH"
+			bad = append(bad, fmt.Sprintf("%s=%q (required: %s)", rule.name, r["setting"], rule.desc))
+		}
+		ev = append(ev, fmt.Sprintf("%s [%s] = %q, required %s: %s", rule.name, r["context"], r["setting"], rule.desc, status))
+	}
+	for _, n := range []string{"ssl_ciphers", "log_min_duration_statement"} {
+		if r, ok := got[n]; ok {
+			ev = append(ev, fmt.Sprintf("%s [%s] = %q (review against policy)", n, r["context"], r["setting"]))
+		}
+	}
+	if len(bad) > 0 {
+		return fail(fmt.Sprintf("%d parameter(s) do not match: %s", len(bad), strings.Join(bad, "; ")), ev...)
+	}
+	return pass("All security-relevant runtime parameters match the required values.", ev...)
+}
+
+// 7.3
+func checkTLSClient(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	s := env.Node.TServer
+	var ev, problems []string
+	for _, f := range []struct{ name, want string }{
+		{"use_client_to_server_encryption", "true"},
+		{"allow_insecure_connections", "false"},
+	} {
+		v, src, _ := s.Flag(f.name)
+		ev = append(ev, fmt.Sprintf("yb-tserver --%s=%s (%s)", f.name, v, src))
+		if !strings.EqualFold(v, f.want) {
+			problems = append(problems, fmt.Sprintf("--%s=%s (want %s)", f.name, v, f.want))
+		}
+	}
+	if sslv, err := env.Setting(ctx, "ssl"); err == nil {
+		ev = append(ev, "ysql ssl = "+sslv.Text)
+		if !strings.EqualFold(sslv.Text, "on") {
+			problems = append(problems, "YSQL ssl is off")
+		}
+	} else {
+		ev = append(ev, "YSQL 'SHOW ssl' not checked: "+err.Error())
+	}
+	if len(problems) > 0 {
+		return fail("Client-to-server TLS is not enforced: "+strings.Join(problems, "; "), ev...)
+	}
+	return pass("Client-to-server TLS is enabled and insecure connections are refused.", ev...)
+}
+
+// 7.4
+func checkPgcrypto(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	var installed, missing, ev []string
+	available := false
+	errs, err := forEachDB(ctx, env, func(db string) error {
+		rows, err := env.YSQL.Query(ctx, db, `SELECT default_version, COALESCE(installed_version, '') AS installed FROM pg_available_extensions WHERE name = 'pgcrypto'`)
+		if err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		available = true
+		if rows[0]["installed"] != "" {
+			installed = append(installed, fmt.Sprintf("%s (%s)", db, rows[0]["installed"]))
+		} else {
+			missing = append(missing, db)
+		}
+		return nil
+	})
+	if err != nil {
+		return unavailable("database list", err)
+	}
+	if len(installed) > 0 {
+		ev = append(ev, "installed in: "+strings.Join(installed, ", "))
+	}
+	if len(missing) > 0 {
+		ev = append(ev, "not installed in: "+strings.Join(missing, ", "))
+	}
+	for _, e := range errs {
+		ev = append(ev, "error: "+e)
+	}
+	if !available {
+		return warn("pgcrypto is not available in this installation; confirm data-at-rest encryption is provided another way.", ev...)
+	}
+	return info("pgcrypto is available. Confirm with the data owner which data requires encryption and that it (or encryption at rest) is in use.", ev...)
+}
+
+func contains(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(strings.TrimSpace(x), strings.TrimSpace(s)) {
+			return true
+		}
+	}
+	return false
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.Trim(strings.TrimSpace(p), `'"`); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}

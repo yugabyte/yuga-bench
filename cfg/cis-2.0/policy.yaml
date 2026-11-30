@@ -1,0 +1,53 @@
+# Default organisation policy for CIS YugabyteDB v2.0.0.
+#
+# Many recommendations say "per your organization's policy". These defaults
+# follow the values the benchmark recommends. Override any key with
+#   yuga-bench run --policy my-policy.yaml
+# where my-policy.yaml contains only the keys you want to change.
+
+# --- Section 1 ---------------------------------------------------------------
+# Dedicated OS account and group (1.4).
+yb_os_user: yugabyte
+yb_os_group: yugabyte
+# OS groups that give the server account excessive privileges (1.6).
+privileged_os_groups: [root, wheel, sudo, admin]
+# Fail 1.5 when the series is past end of maintenance (only extended support
+# left). Set false to only fail end-of-life and preview releases.
+fail_on_end_of_maintenance: true
+
+# --- Section 3.1 YSQL logging ------------------------------------------------
+log_destinations: [stderr]
+# log_filename must contain a strftime escape so files rotate.
+log_filename_regex: "%"
+log_file_modes: ["0600", "0640"]
+log_rotation_age_max_minutes: 1440
+syslog_facilities: [local0, local1, local2, local3, local4, local5, local6, local7]
+syslog_ident_disallowed: [postgres]
+syslog_ident_regex: "^[A-Za-z0-9_.-]+$"
+log_min_messages: [warning]
+log_min_error_statement: [debug5, debug4, debug3, debug2, debug1, info, notice, warning, error]
+log_error_verbosity: [verbose]
+log_hostname: "off"
+log_line_prefix_escapes: ["%m", "%p", "%l", "%d", "%u", "%a", "%h"]
+log_statement: [ddl, mod, all]
+log_timezones: [UTC, GMT, Etc/UTC, Etc/GMT, UCT, Etc/UCT, Zulu, Etc/Zulu, Universal, Etc/Universal]
+
+# --- Section 3.2 pgAudit -----------------------------------------------------
+pgaudit_required_classes: [write, ddl, role, misc]
+
+# --- Section 4 ---------------------------------------------------------------
+# YSQL roles allowed to hold SUPERUSER/CREATEROLE/CREATEDB/REPLICATION/BYPASSRLS.
+ysql_admin_roles: [postgres, yugabyte, yb_superuser]
+# SECURITY DEFINER functions that are approved, as "schema.function".
+security_definer_allowlist: []
+# Tables (schema.table) that must have row level security enabled.
+rls_required_tables: []
+
+# --- Section 5 ---------------------------------------------------------------
+# Approved YCQL superuser roles (cassandra is always flagged).
+ycql_superusers: []
+# Approved cql_proxy_bind_address hosts. Empty means: flag wildcard addresses only.
+ycql_allowed_bind_addresses: []
+# Default credentials tried by 5.2 / 5.7 (--no-probes disables the attempts).
+ycql_default_credentials: ["cassandra:cassandra"]
+ysql_default_credentials: ["yugabyte:yugabyte"]

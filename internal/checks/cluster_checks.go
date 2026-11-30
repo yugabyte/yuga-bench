@@ -1,0 +1,432 @@
+package checks
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/yugabyte/yuga-bench/internal/bench"
+	"github.com/yugabyte/yuga-bench/internal/collect"
+)
+
+func init() {
+	register("cluster_health", checkClusterHealth)
+	register("tls_node_to_node", checkTLSNodeToNode)
+	register("backups", checkBackups)
+	register("ycql_default_password", checkYCQLDefaultPassword)
+	register("ycql_superusers", checkYCQLSuperusers)
+	register("ycql_roles", checkYCQLRoles)
+	register("ycql_bind_address", checkYCQLBind)
+}
+
+type mastersDoc struct {
+	Masters []struct {
+		InstanceID struct {
+			PermanentUUID string `json:"permanent_uuid"`
+		} `json:"instance_id"`
+		Registration struct {
+			PrivateRPCAddresses []struct {
+				Host string `json:"host"`
+				Port int    `json:"port"`
+			} `json:"private_rpc_addresses"`
+		} `json:"registration"`
+		Role  json.RawMessage `json:"role"`
+		Error json.RawMessage `json:"error"`
+	} `json:"masters"`
+}
+
+type healthDoc struct {
+	DeadNodes              []string `json:"dead_nodes"`
+	UnderReplicatedTablets []string `json:"under_replicated_tablets"`
+	Error                  string   `json:"error"`
+}
+
+func roleName(raw json.RawMessage) string {
+	s := strings.Trim(string(raw), `"`)
+	switch s {
+	case "0":
+		return "FOLLOWER"
+	case "1":
+		return "LEADER"
+	case "2":
+		return "LEARNER"
+	}
+	return s
+}
+
+// 1.3
+func checkClusterHealth(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	urls := env.Node.MasterWebURLs(env.MasterURL)
+	var errs []string
+	for _, base := range urls {
+		var m mastersDoc
+		if err := collect.GetJSON(ctx, env.Node.Web, base+"/api/v1/masters", &m); err != nil {
+			errs = append(errs, err.Error())
+			continue
+		}
+		var h healthDoc
+		herr := collect.GetJSON(ctx, env.Node.Web, base+"/api/v1/health-check", &h)
+		var ev, problems []string
+		leaders := 0
+		for _, ms := range m.Masters {
+			addr := ms.InstanceID.PermanentUUID
+			if len(ms.Registration.PrivateRPCAddresses) > 0 {
+				a := ms.Registration.PrivateRPCAddresses[0]
+				addr = fmt.Sprintf("%s:%d", a.Host, a.Port)
+			}
+			role := roleName(ms.Role)
+			if role == "LEADER" {
+				leaders++
+			}
+			hasErr := len(ms.Error) > 0 && string(ms.Error) != "null"
+			ev = append(ev, fmt.Sprintf("master %s role=%s error=%t", addr, role, hasErr))
+			if hasErr {
+				problems = append(problems, fmt.Sprintf("master %s is unreachable/errored: %s", addr, string(ms.Error)))
+			}
+		}
+		if len(m.Masters) == 0 {
+			problems = append(problems, "master list is empty")
+		} else if leaders != 1 {
+			problems = append(problems, fmt.Sprintf("expected exactly one master leader, found %d", leaders))
+		}
+		switch {
+		case herr != nil:
+			ev = append(ev, "health-check unavailable: "+herr.Error())
+		case h.Error != "":
+			ev = append(ev, "health-check error: "+h.Error)
+		default:
+			if len(h.DeadNodes) > 0 {
+				problems = append(problems, fmt.Sprintf("%d dead tserver(s): %s", len(h.DeadNodes), strings.Join(h.DeadNodes, ", ")))
+			}
+			ev = append(ev, fmt.Sprintf("dead tservers: %d, under-replicated tablets: %d", len(h.DeadNodes), len(h.UnderReplicatedTablets)))
+		}
+		o := Outcome{Source: base, Evidence: ev}
+		if len(problems) > 0 {
+			o.State, o.Reason = bench.Fail, strings.Join(problems, "; ")
+		} else if herr != nil || h.Error != "" {
+			o.State, o.Reason = bench.Warn, "masters are healthy but tserver health could not be read"
+		} else {
+			o.State, o.Reason = bench.Pass, fmt.Sprintf("%d master(s) with one leader; no dead tservers", len(m.Masters))
+		}
+		return o
+	}
+	// Fallback: ask YSQL which tservers it can see.
+	if env.YSQL != nil {
+		if rows, err := env.YSQL.Query(ctx, "", `SELECT host, port::text AS port, node_type FROM yb_servers() ORDER BY host`); err == nil {
+			var ev []string
+			for _, r := range rows {
+				ev = append(ev, fmt.Sprintf("tserver %s:%s (%s)", r["host"], r["port"], r["node_type"]))
+			}
+			ev = append(ev, "master web UI errors: "+strings.Join(errs, "; "))
+			return warn(fmt.Sprintf("master web UI unreachable; YSQL reports %d live tserver(s). Verify masters with yb-admin list_all_masters.", len(rows)), ev...)
+		}
+	}
+	if len(urls) == 0 {
+		return warn("no master address known on this node (tserver_master_addrs/master_addresses); use --master-url")
+	}
+	return warn("could not reach the master web UI: " + strings.Join(errs, "; "))
+}
+
+// 7.2
+func checkTLSNodeToNode(_ context.Context, env *Env, _ *bench.Check) Outcome {
+	var ev, problems []string
+	fallback := false
+	for _, s := range servers(env.Node) {
+		for _, f := range []struct{ name, want string }{
+			{"use_node_to_node_encryption", "true"},
+			{"allow_insecure_connections", "false"},
+		} {
+			v, src, _ := s.Flag(f.name)
+			if src != "varz" {
+				fallback = true
+			}
+			ev = append(ev, fmt.Sprintf("yb-%s --%s=%s (%s)", s.Kind, f.name, v, src))
+			if !strings.EqualFold(v, f.want) {
+				problems = append(problems, fmt.Sprintf("yb-%s --%s=%s (want %s)", s.Kind, f.name, v, f.want))
+			}
+		}
+		if certs, _, ok := s.Flag("certs_dir"); ok && certs != "" {
+			ev = append(ev, fmt.Sprintf("yb-%s --certs_dir=%s", s.Kind, certs))
+		}
+	}
+	if fallback {
+		for _, s := range servers(env.Node) {
+			if s.VarzErr != nil {
+				ev = append(ev, flagSourceNote(s))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return fail("Server-to-server TLS is not enforced: "+strings.Join(problems, "; "), ev...)
+	}
+	return pass("Server-to-server TLS is enabled and insecure connections are refused.", ev...)
+}
+
+var snapshotLine = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(\S+)`)
+
+// 8.1
+func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if !env.Node.HostCommands {
+		return warn("yb-admin is not run when reading a relocated --host-root; run yuga-bench on the host, or verify with 'yb-admin list_snapshot_schedules'.")
+	}
+	var ybAdmin string
+	for _, s := range servers(env.Node) {
+		if d := s.Process.BinDir(); d != "" {
+			p := filepath.Join(d, "yb-admin")
+			if _, err := os.Stat(p); err == nil {
+				ybAdmin = p
+				break
+			}
+		}
+	}
+	if ybAdmin == "" {
+		return warn("yb-admin not found next to the server binaries; verify snapshot schedules or YugabyteDB Anywhere backup schedules manually.")
+	}
+	masters := env.Node.MasterAddresses()
+	if masters == "" {
+		return warn("no master addresses known on this node")
+	}
+	args := []string{"--master_addresses", masters}
+	for _, s := range servers(env.Node) {
+		if v, _, _ := s.Flag("use_node_to_node_encryption"); isTrue(v) {
+			if certs, _, ok := s.Flag("certs_dir"); ok && certs != "" {
+				args = append(args, "--certs_dir_name", certs)
+			}
+			break
+		}
+	}
+	ev := []string{"yb-admin: " + ybAdmin}
+	out, err := env.Node.Runner.Run(ctx, ybAdmin, append(args, "list_snapshot_schedules")...)
+	if err != nil {
+		return warn(fmt.Sprintf("yb-admin list_snapshot_schedules failed: %v: %s", err, firstLine(out)), ev...)
+	}
+	var sched struct {
+		Schedules []struct {
+			ID      string `json:"id"`
+			Options struct {
+				Filter    string `json:"filter"`
+				Interval  string `json:"interval"`
+				Retention string `json:"retention"`
+				Delete    string `json:"delete_time"`
+			} `json:"options"`
+			Snapshots []json.RawMessage `json:"snapshots"`
+		} `json:"schedules"`
+	}
+	if err := json.Unmarshal(jsonPart(out), &sched); err != nil {
+		return warn("could not parse list_snapshot_schedules output: "+err.Error(), append(ev, firstLine(out))...)
+	}
+	active := 0
+	for _, s := range sched.Schedules {
+		state := "active"
+		if s.Options.Delete != "" {
+			state = "deleting"
+		} else {
+			active++
+		}
+		ev = append(ev, fmt.Sprintf("schedule %s %s every %s, retention %s, %d snapshot(s), %s",
+			s.ID, s.Options.Filter, s.Options.Interval, s.Options.Retention, len(s.Snapshots), state))
+	}
+	out, err = env.Node.Runner.Run(ctx, ybAdmin, append(args, "list_snapshots")...)
+	if err != nil {
+		return warn(fmt.Sprintf("yb-admin list_snapshots failed: %v", err), ev...)
+	}
+	complete, last := 0, ""
+	for _, l := range strings.Split(string(out), "\n") {
+		m := snapshotLine.FindStringSubmatch(strings.TrimSpace(l))
+		if m == nil {
+			continue
+		}
+		last = m[2]
+		if m[2] == "COMPLETE" {
+			complete++
+		}
+	}
+	ev = append(ev, fmt.Sprintf("snapshots COMPLETE: %d, most recent state: %s", complete, orDash(last)))
+	var problems []string
+	if active == 0 {
+		problems = append(problems, "no active snapshot schedule")
+	}
+	if complete == 0 {
+		problems = append(problems, "no COMPLETE snapshot")
+	}
+	if last == "FAILED" || last == "CREATING" {
+		problems = append(problems, "most recent snapshot is "+last)
+	}
+	if len(problems) > 0 {
+		return fail(strings.Join(problems, "; ")+". If backups are taken by YugabyteDB Anywhere or another tool, record an exception.", ev...)
+	}
+	return pass("Snapshot schedules exist and recent snapshots completed. Test restores regularly.", ev...)
+}
+
+func jsonPart(out []byte) []byte {
+	s := string(out)
+	if i := strings.IndexByte(s, '{'); i >= 0 {
+		return []byte(s[i:])
+	}
+	return out
+}
+
+func firstLine(b []byte) string {
+	s := strings.TrimSpace(string(b))
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return s[:i]
+	}
+	return s
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func ycqlEnabled(env *Env) (bool, string) {
+	s := env.Node.TServer
+	v, _, _ := s.Flag("start_cql_proxy")
+	if v != "" && !isTrue(v) {
+		return false, "YCQL is disabled on this tserver (--start_cql_proxy=false)"
+	}
+	return true, ""
+}
+
+func ycqlAuth(env *Env) bool {
+	v, _, _ := env.Node.TServer.Flag("use_cassandra_authentication")
+	return isTrue(v)
+}
+
+// 5.2
+func checkYCQLDefaultPassword(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if ok, why := ycqlEnabled(env); !ok {
+		return Outcome{State: bench.Skip, Reason: why}
+	}
+	if !ycqlAuth(env) {
+		return fail("YCQL authentication is disabled (5.1): any client can connect without a password.")
+	}
+	if !env.Probes {
+		return warn("login probes disabled (--no-probes); verify manually with ycqlsh -u cassandra -p cassandra")
+	}
+	if env.YCQL == nil {
+		return unavailable("YCQL", env.YCQLErr)
+	}
+	var ev []string
+	for _, cred := range env.Policy.Strings("ycql_default_credentials") {
+		user, pass, _ := strings.Cut(cred, ":")
+		ok, err := env.YCQL.ProbeLogin(ctx, user, pass)
+		switch {
+		case err != nil:
+			return warn(fmt.Sprintf("YCQL login probe as %s could not run: %v", user, err), ev...)
+		case ok:
+			return fail(fmt.Sprintf("YCQL login as %s with the default password succeeded", user), ev...)
+		default:
+			ev = append(ev, fmt.Sprintf("login as %s with the default password was rejected", user))
+		}
+	}
+	return pass("Default YCQL credentials are rejected.", ev...)
+}
+
+func ycqlQuery(ctx context.Context, env *Env, cql string) ([]collect.Row, *Outcome) {
+	if ok, why := ycqlEnabled(env); !ok {
+		return nil, &Outcome{State: bench.Skip, Reason: why}
+	}
+	if env.YCQL == nil {
+		o := unavailable("YCQL", env.YCQLErr)
+		return nil, &o
+	}
+	if ycqlAuth(env) && !env.YCQLHasCreds {
+		o := warn("YCQL authentication is on; pass --ycql-user and a password (YB_YCQL_PASSWORD) to inspect roles")
+		return nil, &o
+	}
+	rows, err := env.YCQL.Query(ctx, cql)
+	if err != nil {
+		o := unavailable("YCQL query", err)
+		return nil, &o
+	}
+	return rows, nil
+}
+
+// 5.3
+func checkYCQLSuperusers(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	rows, o := ycqlQuery(ctx, env, "SELECT role, is_superuser, can_login FROM system_auth.roles")
+	if o != nil {
+		return *o
+	}
+	allowed := env.Policy.Strings("ycql_superusers")
+	var ev, supers, unapproved []string
+	cassandraSuper := false
+	for _, r := range rows {
+		if !isTrue(r["is_superuser"]) {
+			continue
+		}
+		supers = append(supers, r["role"])
+		ev = append(ev, fmt.Sprintf("superuser %s (can_login=%s)", r["role"], r["can_login"]))
+		if r["role"] == "cassandra" {
+			cassandraSuper = true
+		} else if len(allowed) > 0 && !contains(allowed, r["role"]) {
+			unapproved = append(unapproved, r["role"])
+		}
+	}
+	switch {
+	case cassandraSuper:
+		return fail("The well-known cassandra role is a superuser.", ev...)
+	case len(unapproved) > 0:
+		return warn("Superuser roles not in ycql_superusers: "+strings.Join(unapproved, ", "), ev...)
+	case len(allowed) == 0:
+		return info("cassandra is not a superuser. Confirm the remaining superusers are approved (list them in ycql_superusers).", ev...)
+	}
+	return pass("cassandra is not a superuser and all superusers are approved.", ev...)
+}
+
+// 5.4
+func checkYCQLRoles(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	rows, o := ycqlQuery(ctx, env, "SELECT role, can_login, is_superuser, member_of FROM system_auth.roles")
+	if o != nil {
+		return *o
+	}
+	var ev []string
+	for _, r := range rows {
+		ev = append(ev, fmt.Sprintf("role %s login=%s superuser=%s member_of=[%s]", r["role"], r["can_login"], r["is_superuser"], r["member_of"]))
+	}
+	perms, err := env.YCQL.Query(ctx, "SELECT role, resource, permissions FROM system_auth.role_permissions")
+	if err == nil {
+		for _, p := range perms {
+			ev = append(ev, fmt.Sprintf("grant %s on %s: %s", p["role"], p["resource"], p["permissions"]))
+		}
+	} else {
+		ev = append(ev, "role_permissions not readable: "+err.Error())
+	}
+	return info(fmt.Sprintf("%d YCQL role(s); confirm each is needed and has only required permissions.", len(rows)), capList(ev, 80)...)
+}
+
+// 5.5
+func checkYCQLBind(_ context.Context, env *Env, _ *bench.Check) Outcome {
+	if ok, why := ycqlEnabled(env); !ok {
+		return Outcome{State: bench.Skip, Reason: why}
+	}
+	s := env.Node.TServer
+	v, src, _ := s.Flag("cql_proxy_bind_address")
+	if v == "" {
+		rpc, _, _ := s.Flag("rpc_bind_addresses")
+		h, _ := collect.SplitHostPortDefault(rpc, "")
+		v = h + ":9042"
+		src += ", derived from rpc_bind_addresses"
+	}
+	host, _ := collect.SplitHostPortDefault(v, "9042")
+	o := Outcome{Actual: v, Source: src, Evidence: []string{fmt.Sprintf("cql_proxy_bind_address=%s (%s)", v, src)}}
+	allowed := env.Policy.Strings("ycql_allowed_bind_addresses")
+	switch {
+	case host == "0.0.0.0" || host == "::" || host == "":
+		o.State, o.Reason = bench.Warn, "YCQL listens on all interfaces; bind it to an approved address."
+	case len(allowed) > 0 && !contains(allowed, host) && !contains(allowed, v):
+		o.State, o.Reason = bench.Fail, fmt.Sprintf("YCQL binds to %s, which is not in ycql_allowed_bind_addresses", v)
+	case len(allowed) > 0:
+		o.State, o.Reason = bench.Pass, "YCQL binds to an approved address."
+	default:
+		o.State, o.Reason = bench.Info, fmt.Sprintf("YCQL binds to %s; confirm it is approved (or list it in ycql_allowed_bind_addresses).", v)
+	}
+	return o
+}

@@ -1,0 +1,22 @@
+# YugabyteDB release support timeline, used by check 1.5.
+# Source: https://docs.yugabyte.com/stable/releases/ybdb-releases/
+# Update this file (or pass --config-dir) when new release series ship.
+# Dates are YYYY-MM-DD. "preview" series are never supported for production.
+updated: "2026-11-30"
+series:
+  - {series: "2026.1", kind: STS, released: "2026-06-29", end_of_maintenance: "2027-06-29", end_of_life: "2027-12-29"}
+  - {series: "2025.2", kind: LTS, released: "2025-12-11", end_of_maintenance: "2027-12-11", end_of_life: "2028-06-11"}
+  - {series: "2025.1", kind: STS, released: "2025-07-23", end_of_maintenance: "2026-07-23", end_of_life: "2027-01-23"}
+  - {series: "2024.2", kind: LTS, released: "2024-12-09", end_of_maintenance: "2026-12-09", end_of_life: "2027-06-09"}
+  - {series: "2024.1", kind: STS, released: "2024-06-04", end_of_maintenance: "2025-09-04", end_of_life: "2026-03-07"}
+  - {series: "2.25",   kind: preview}
+  - {series: "2.23",   kind: preview}
+  - {series: "2.21",   kind: preview}
+  - {series: "2.20",   kind: LTS, released: "2023-11-13", end_of_maintenance: "2025-11-13", end_of_life: "2026-05-13"}
+  - {series: "2.19",   kind: preview}
+  - {series: "2.18",   kind: STS, released: "2023-05-16", end_of_maintenance: "2024-08-16", end_of_life: "2025-02-16"}
+  - {series: "2.17",   kind: preview}
+  - {series: "2.16",   kind: STS, released: "2022-12-14", end_of_maintenance: "2023-12-14", end_of_life: "2024-06-14"}
+  - {series: "2.15",   kind: preview}
+  - {series: "2.14",   kind: LTS, released: "2022-07-14", end_of_maintenance: "2024-07-14", end_of_life: "2025-01-14"}
+# Anything older than the oldest series listed here is treated as end of life.

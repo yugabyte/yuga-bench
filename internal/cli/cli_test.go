@@ -1,0 +1,162 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/yugabyte/yuga-bench/internal/bench"
+)
+
+func fixtureRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	write := func(p, c string) {
+		full := filepath.Join(root, p)
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(c), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	args := []string{"/opt/yb/bin/yb-tserver", "--flagfile=/opt/yb/conf/server.conf"}
+	write("/proc/4242/cmdline", strings.Join(args, "\x00")+"\x00")
+	write("/proc/4242/status", "Name:\tyb-tserver\nUmask:\t0077\nUid:\t994\t994\t994\t994\n")
+	write("/opt/yb/conf/server.conf", "--ysql_enable_auth=false\n--tserver_master_addrs=127.0.0.1:7100\n")
+	write("/etc/passwd", "yugabyte:x:994:991::/home/yugabyte:/bin/bash\n")
+	write("/etc/group", "yugabyte:x:991:\n")
+	return root
+}
+
+func webUI(t *testing.T) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/varz":
+			fmt.Fprint(w, `{"flags":[{"name":"ysql_enable_auth","value":"true"},{"name":"use_cassandra_authentication","value":"true"}]}`)
+		case "/api/v1/version-info":
+			fmt.Fprint(w, `{"version_number":"2025.2.1.0","build_number":"7"}`)
+		case "/api/v1/masters":
+			fmt.Fprint(w, `{"masters":[{"instance_id":{"permanent_uuid":"m"},"role":"LEADER"}]}`)
+		case "/api/v1/health-check":
+			fmt.Fprint(w, `{"dead_nodes":[],"under_replicated_tablets":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func run(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := NewRoot()
+	var out, errb bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return out.String() + errb.String(), err
+}
+
+func TestRunAllFormats(t *testing.T) {
+	root := fixtureRoot(t)
+	srv := webUI(t)
+	base := []string{"--host-root", root, "--tserver-url", srv.URL, "--master-url", srv.URL,
+		"--skip-ysql", "--skip-ycql", "--no-probes", "--timeout", "2s"}
+
+	out, err := run(t, append(base, "--format", "text", "--no-color")...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"[PASS] 5.6 Ensure ysql_enable_auth is set to true", "YugabyteDB: 2025.2.1.0-b7", "== Summary =="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("text output missing %q\n%s", want, out)
+		}
+	}
+
+	dir := t.TempDir()
+	for _, f := range []string{"json", "junit", "csv", "html"} {
+		file := filepath.Join(dir, "report."+f)
+		if out, err := run(t, append(base, "--format", f, "--output", file)...); err != nil {
+			t.Fatalf("%s: %v\n%s", f, err, out)
+		}
+		data, err := os.ReadFile(file)
+		if err != nil || len(data) == 0 {
+			t.Fatalf("%s: empty report (%v)", f, err)
+		}
+		switch f {
+		case "json":
+			var rep bench.Report
+			if err := json.Unmarshal(data, &rep); err != nil {
+				t.Fatal(err)
+			}
+			if len(rep.Results) != 54 || rep.Metadata.Benchmark != "cis-2.0" || rep.Metadata.SchemaVersion == "" {
+				t.Fatalf("json report: %d results, meta %+v", len(rep.Results), rep.Metadata)
+			}
+		case "junit":
+			var v struct {
+				Tests int `xml:"tests,attr"`
+			}
+			if err := xml.Unmarshal(data, &v); err != nil || v.Tests != 54 {
+				t.Fatalf("junit: %v tests=%d", err, v.Tests)
+			}
+		case "html":
+			if !strings.Contains(string(data), "<title>yuga-bench report") || strings.Contains(string(data), "http://cdn") {
+				t.Fatal("html report malformed or references external assets")
+			}
+		}
+	}
+}
+
+func TestExitCode(t *testing.T) {
+	root := fixtureRoot(t)
+	srv := webUI(t)
+	_, err := run(t, "--host-root", root, "--tserver-url", srv.URL, "--master-url", srv.URL,
+		"--skip-ysql", "--skip-ycql", "--no-probes", "--exit-code", "3", "--format", "json", "--output", filepath.Join(t.TempDir(), "r.json"))
+	var ee ExitError
+	if !errors.As(err, &ee) || ee.Code != 3 {
+		t.Fatalf("want exit code 3 (fixture has failing checks), got %v", err)
+	}
+}
+
+func TestPolicyOverride(t *testing.T) {
+	root := fixtureRoot(t)
+	srv := webUI(t)
+	pol := filepath.Join(t.TempDir(), "p.yaml")
+	if err := os.WriteFile(pol, []byte("not_a_key: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := run(t, "--host-root", root, "--tserver-url", srv.URL, "--skip-ysql", "--skip-ycql", "--policy", pol)
+	if err == nil || !strings.Contains(err.Error(), "not_a_key") {
+		t.Fatalf("expected unknown policy key error, got %v", err)
+	}
+}
+
+func TestNoProcesses(t *testing.T) {
+	root := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(root, "proc"), 0o755)
+	_, err := run(t, "--host-root", root)
+	if err == nil || !strings.Contains(err.Error(), "no yb-master or yb-tserver") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestListAndPolicyCommands(t *testing.T) {
+	out, err := run(t, "list")
+	if err != nil || !strings.Contains(out, "8.1") || !strings.Contains(out, "gflag:tserver:ysql_enable_auth") {
+		t.Fatalf("list: %v\n%s", err, out)
+	}
+	out, err = run(t, "policy")
+	if err != nil || !strings.Contains(out, "ysql_admin_roles") {
+		t.Fatalf("policy: %v\n%s", err, out)
+	}
+}
