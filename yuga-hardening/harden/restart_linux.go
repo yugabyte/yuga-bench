@@ -69,6 +69,7 @@ func stepRestartYugabyted(ctx context.Context, e *Env) error {
 			return err
 		}
 		_, _ = e.run(ctx, e.Yugabyted, "stop", "--base_dir", e.BaseDir)
+		e.fixSharedMemory(uid, gid)
 		for _, args := range [][]string{{"daemon-reload"}, {"enable", "yugabyted.service"}, {"restart", "yugabyted.service"}} {
 			if _, err := e.run(ctx, "systemctl", args...); err != nil {
 				return err
@@ -79,6 +80,7 @@ func stepRestartYugabyted(ctx context.Context, e *Env) error {
 		if _, err := e.run(ctx, e.Yugabyted, "stop", "--base_dir", e.BaseDir); err != nil {
 			e.logf("restart", "yugabyted stop: %v (continuing)", err)
 		}
+		e.fixSharedMemory(uid, gid)
 		if err := e.startDetached(uid, gid, home); err != nil {
 			return err
 		}
@@ -141,6 +143,27 @@ func (e *Env) startDetached(uid, gid int, home string) error {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// fixSharedMemory hands YugabyteDB shared memory segments (/dev/shm/yb_shm-*,
+// see src/yb/util/shmem/shared_mem_allocator.cc) left by servers that ran
+// as another user to the OS user; otherwise the restarted tserver fails with
+// "shm_open: Permission denied". Called only after the servers stopped.
+func (e *Env) fixSharedMemory(uid, gid int) {
+	segs, _ := filepath.Glob("/dev/shm/yb_shm-*")
+	n := 0
+	for _, seg := range segs {
+		st, err := os.Lstat(seg)
+		if err != nil || ownedBy(st, uid) {
+			continue
+		}
+		if err := os.Lchown(seg, uid, gid); err == nil {
+			n++
+		}
+	}
+	if n > 0 {
+		e.logf("restart", "handed %d shared memory segment(s) in /dev/shm to %s", n, e.Opts.OSUser)
+	}
 }
 
 // waitReady waits until the restarted servers run and accept YSQL and YCQL
