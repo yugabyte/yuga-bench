@@ -92,22 +92,6 @@ func TestTServerFlagsCoverControls(t *testing.T) {
 	}
 }
 
-func TestScramVerifier(t *testing.T) {
-	salt := make([]byte, 16)
-	for i := range salt {
-		salt[i] = byte(i)
-	}
-	got, err := ScramSHA256("pencil", salt, 4096)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Computed independently with Python hashlib/hmac.
-	want := "SCRAM-SHA-256$4096:AAECAwQFBgcICQoLDA0ODw==$zHCdol2044/ZyWzPLi7oxApCkamKw9Z+E4U/QApd/5Y=:dd5peBOitVnLNFu7VmwP+HiDaaw4OUCv396eVCWhYiE="
-	if got != want {
-		t.Fatalf("got  %s\nwant %s", got, want)
-	}
-}
-
 func TestPasswordsAndCredentials(t *testing.T) {
 	a, _ := NewPassword(24)
 	b, _ := NewPassword(24)

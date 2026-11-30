@@ -2,14 +2,13 @@ package checks
 
 import (
 	"context"
-	"crypto/md5" //nolint:gosec // reproducing PostgreSQL's md5 password hash format
-	"encoding/hex"
 	"fmt"
 	"regexp"
 	"strings"
 
 	"github.com/yugabyte/yuga-bench/internal/bench"
 	"github.com/yugabyte/yuga-bench/internal/collect"
+	"github.com/yugabyte/yuga-bench/internal/pgauth"
 )
 
 func init() {
@@ -345,12 +344,6 @@ func checkRLS(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	return info(fmt.Sprintf("%d table(s) use RLS; review policies against business requirements.", len(enabled)), ev...)
 }
 
-// md5Password is PostgreSQL's stored md5 hash: "md5" + md5(password || user).
-func md5Password(user, password string) string {
-	sum := md5.Sum([]byte(password + user)) //nolint:gosec
-	return "md5" + hex.EncodeToString(sum[:])
-}
-
 // 5.7
 func checkYSQLDefaultPassword(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	var ev, problems []string
@@ -374,10 +367,8 @@ func checkYSQLDefaultPassword(ctx context.Context, env *Env, _ *bench.Check) Out
 			switch {
 			case pw == "":
 				problems = append(problems, "the yugabyte role has no password set")
-			case pw == md5Password("yugabyte", "yugabyte"):
-				problems = append(problems, "the yugabyte role's stored MD5 hash matches the default password")
-			case strings.HasPrefix(pw, "SCRAM-SHA-256$"):
-				ev = append(ev, "yugabyte role password stored as SCRAM-SHA-256 (cannot be compared offline)")
+			case pgauth.Matches(pw, "yugabyte", "yugabyte"):
+				problems = append(problems, "the yugabyte role's stored password hash matches the default password")
 			default:
 				ev = append(ev, "yugabyte role password hash does not match the default")
 			}

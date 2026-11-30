@@ -2,14 +2,13 @@ package harden
 
 import (
 	"context"
-	"crypto/md5" //nolint:gosec // PostgreSQL md5 password format, to detect the default
-	"encoding/hex"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/yugabyte/yuga-bench/internal/collect"
+	"github.com/yugabyte/yuga-bench/internal/pgauth"
 )
 
 // ysql connects as the yugabyte superuser over the local Unix socket, which
@@ -44,11 +43,6 @@ func (e *Env) ysql(ctx context.Context) (collect.YSQL, error) {
 	return nil, lastErr
 }
 
-func defaultMD5(user, password string) string {
-	sum := md5.Sum([]byte(password + user)) //nolint:gosec
-	return "md5" + hex.EncodeToString(sum[:])
-}
-
 // ---- 5.7, 3.2, 7.4 ----------------------------------------------------------------
 
 func stepYSQLAccounts(ctx context.Context, e *Env) error {
@@ -64,17 +58,27 @@ func stepYSQLAccounts(ctx context.Context, e *Env) error {
 	if len(rows) == 1 {
 		current = rows[0]["pw"]
 	}
-	isDefault := current == "" || current == defaultMD5("yugabyte", "yugabyte")
-	if !isDefault && e.Creds[KeyYSQLPassword] == "" {
+	// The default password is stored as md5 or SCRAM depending on the
+	// release; both carry what is needed to test it offline.
+	isDefault := current == "" || pgauth.Matches(current, "yugabyte", "yugabyte")
+	known := e.Creds[KeyYSQLPassword] != "" && pgauth.Matches(current, "yugabyte", e.Creds[KeyYSQLPassword])
+	switch {
+	case isDefault:
+		// replace below
+	case known:
+	case e.Creds[KeyYSQLPassword] == "":
 		return fmt.Errorf("the yugabyte role already has a non-default password that yuga-hardening does not know; " +
 			"export YB_YSQL_PASSWORD so the restart can log in")
+	default:
+		// Never overwrite a password someone set: applications may use it.
+		return fmt.Errorf("the YSQL password provided (YB_YSQL_PASSWORD or %s) does not match the yugabyte role's stored hash", e.CredsPath())
 	}
-	if isDefault || e.Creds[KeyYSQLPassword] == "" {
+	if isDefault {
 		pw, err := NewPassword(24)
 		if err != nil {
 			return err
 		}
-		verifier, err := ScramSHA256(pw, nil, 4096)
+		verifier, err := pgauth.ScramSHA256(pw, nil, 4096)
 		if err != nil {
 			return err
 		}

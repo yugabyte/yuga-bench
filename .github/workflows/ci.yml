@@ -12,6 +12,11 @@ on:
 permissions:
   contents: read
 
+defaults:
+  run:
+    # bash -eo pipefail: a failing command piped into tee fails the step.
+    shell: bash
+
 env:
   # Release series to test. The newest published image of each is resolved
   # from Docker Hub at run time; a series with no image yet (e.g. 2026.2
@@ -179,6 +184,7 @@ jobs:
       - name: Logs on failure
         if: failure()
         run: |
+          docker exec yb bash -c "cat /etc/os-release; (dnf repolist || microdnf repolist) 2>&1 | head -20" || true
           docker exec yb bash -c "ls -la $BASE $BASE/hardening; tail -80 $BASE/logs/yugabyted.log; tail -40 $BASE/logs/tserver/yb-tserver.INFO" || true
       - uses: actions/upload-artifact@v4
         if: always()

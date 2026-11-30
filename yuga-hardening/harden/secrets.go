@@ -2,11 +2,7 @@ package harden
 
 import (
 	"bufio"
-	"crypto/hmac"
-	"crypto/pbkdf2"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"sort"
@@ -27,32 +23,6 @@ func NewPassword(n int) (string, error) {
 		out[i] = passwordAlphabet[int(b[i])%len(passwordAlphabet)]
 	}
 	return string(out), nil
-}
-
-// ScramSHA256 returns the PostgreSQL SCRAM-SHA-256 verifier for password, so
-// ALTER ROLE ... PASSWORD never carries the plaintext (it would otherwise
-// show up in statement and audit logs).
-func ScramSHA256(password string, salt []byte, iterations int) (string, error) {
-	if salt == nil {
-		salt = make([]byte, 16)
-		if _, err := rand.Read(salt); err != nil {
-			return "", err
-		}
-	}
-	salted, err := pbkdf2.Key(sha256.New, password, salt, iterations, 32)
-	if err != nil {
-		return "", err
-	}
-	mac := func(key []byte, msg string) []byte {
-		h := hmac.New(sha256.New, key)
-		h.Write([]byte(msg))
-		return h.Sum(nil)
-	}
-	clientKey := mac(salted, "Client Key")
-	stored := sha256.Sum256(clientKey)
-	serverKey := mac(salted, "Server Key")
-	enc := base64.StdEncoding.EncodeToString
-	return fmt.Sprintf("SCRAM-SHA-256$%d:%s$%s:%s", iterations, enc(salt), enc(stored[:]), enc(serverKey)), nil
 }
 
 // Credentials are the accounts yuga-hardening manages. They are stored in an

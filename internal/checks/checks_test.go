@@ -14,6 +14,7 @@ import (
 	"github.com/yugabyte/yuga-bench/cfg"
 	"github.com/yugabyte/yuga-bench/internal/bench"
 	"github.com/yugabyte/yuga-bench/internal/collect"
+	"github.com/yugabyte/yuga-bench/internal/pgauth"
 )
 
 // ---- fakes -----------------------------------------------------------------
@@ -223,7 +224,7 @@ func defaults() *scenario {
 	}
 	delete(y.settings, "pgaudit.log")
 	y.pgaudit = false
-	y.authPw = md5Password("yugabyte", "yugabyte")
+	y.authPw = pgauth.MD5("yugabyte", "yugabyte")
 	y.login = map[string]bool{"yugabyte:yugabyte": true}
 	y.secdef = []collect.Row{{"fn": "public.delete_customer", "args": "integer", "owner": "app_owner", "acl": "<default: PUBLIC EXECUTE>"}}
 	y.dml = []collect.Row{{"tbl": "public.customer", "grantee": "PUBLIC", "privs": "DELETE,INSERT,UPDATE"}}
