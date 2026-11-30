@@ -238,7 +238,7 @@ newest patched Go (`go-version: stable`); `go.mod`'s `go` line is only the minim
 
 ### Checks on every PR
 
-[ci.yml](.github/workflows/ci.yml) and [codeql.yml](.github/workflows/codeql.yml) run these:
+[ci.yml](.github/workflows/ci.yml) runs these:
 
 | Check | What fails it |
 |---|---|
@@ -248,7 +248,6 @@ newest patched Go (`go-version: stable`); `go.mod`'s `go` line is only the minim
 | `actionlint` | workflow errors, and shellcheck on every `run:` block |
 | `package` | `goreleaser check` and a snapshot release (archives, deb, rpm), the container image build |
 | `e2e`, `consistency`, `hardened` | see below |
-| `analyze (go, actions)` | CodeQL `security-extended` findings, reported to code scanning |
 | `ci-ok` | any job above that did not succeed; the one check branch protection needs to require |
 
 Actions are pinned to commit SHAs. Dependabot ([dependabot.yml](.github/dependabot.yml)) proposes
