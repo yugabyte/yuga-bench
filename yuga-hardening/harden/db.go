@@ -24,12 +24,15 @@ func (e *Env) ysql(ctx context.Context) (collect.YSQL, error) {
 	dir, port := collect.YSQLSocketDir(e.Node.Host, flags)
 	opts := collect.YSQLOptions{SocketDir: dir, Port: port, User: "yugabyte",
 		Password: e.Creds[KeyYSQLPassword], Database: "yugabyte", Timeout: 15 * time.Second}
+	// TCP fallback (TLS is negotiated with sslmode=prefer) when the socket
+	// is unavailable; needs the password set by ysql-accounts.
+	host, tcpPort := collect.SplitHostPortDefault(flags["pgsql_proxy_bind_address"], "5433")
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = e.Host
+	}
+	opts.Host = host
 	if dir == "" {
-		bind := flags["pgsql_proxy_bind_address"]
-		opts.Host, opts.Port = collect.SplitHostPortDefault(bind, "5433")
-		if opts.Host == "" || opts.Host == "0.0.0.0" {
-			opts.Host = e.Host
-		}
+		opts.Port = tcpPort
 	}
 	var lastErr error
 	for i := 0; i < 12; i++ {

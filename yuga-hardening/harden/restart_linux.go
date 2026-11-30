@@ -145,24 +145,35 @@ func (e *Env) startDetached(uid, gid int, home string) error {
 	return cmd.Process.Release()
 }
 
-// fixSharedMemory hands YugabyteDB shared memory segments (/dev/shm/yb_shm-*,
-// see src/yb/util/shmem/shared_mem_allocator.cc) left by servers that ran
-// as another user to the OS user; otherwise the restarted tserver fails with
-// "shm_open: Permission denied". Called only after the servers stopped.
+// fixSharedMemory hands runtime files left by servers that ran as another
+// user to the OS user: shared memory segments (/dev/shm/yb_shm-*, see
+// src/yb/util/shmem/shared_mem_allocator.cc) and YSQL socket directories
+// (<tmp_dir>/.yb.<host>:<port>, see src/yb/util/pg_util.cc). Otherwise the
+// restarted tserver fails with "shm_open: Permission denied" or postgres
+// cannot create its Unix socket. Called only after the servers stopped.
 func (e *Env) fixSharedMemory(uid, gid int) {
+	tmp, _, _ := e.Node.TServer.Flag("tmp_dir")
+	if tmp == "" {
+		tmp = "/tmp"
+	}
 	segs, _ := filepath.Glob("/dev/shm/yb_shm-*")
+	socks, _ := filepath.Glob(filepath.Join(tmp, ".yb.*"))
 	n := 0
-	for _, seg := range segs {
-		st, err := os.Lstat(seg)
-		if err != nil || ownedBy(st, uid) {
-			continue
-		}
-		if err := os.Lchown(seg, uid, gid); err == nil {
-			n++
-		}
+	for _, root := range append(segs, socks...) {
+		_ = filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if st, err := os.Lstat(p); err == nil && !ownedBy(st, uid) {
+				if os.Lchown(p, uid, gid) == nil {
+					n++
+				}
+			}
+			return nil
+		})
 	}
 	if n > 0 {
-		e.logf("restart", "handed %d shared memory segment(s) in /dev/shm to %s", n, e.Opts.OSUser)
+		e.logf("restart", "handed %d stale shared memory / socket file(s) to %s", n, e.Opts.OSUser)
 	}
 }
 

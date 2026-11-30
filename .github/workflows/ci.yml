@@ -162,7 +162,7 @@ jobs:
           mkdir -p out && cp hardening.log out/
           cat > run-bench.sh <<'EOF'
           set -a; . "$BASE/hardening/credentials.env"; set +a
-          export YB_YCQL_PASSWORD="$YCQL_PASSWORD"
+          export YB_YCQL_PASSWORD="$YCQL_PASSWORD" YB_YSQL_PASSWORD="$YSQL_PASSWORD"
           /tmp/yuga-bench --policy "$BASE/hardening/yuga-bench-policy.yaml" --ycql-user "$YCQL_USER" "$@"
           EOF
           docker cp run-bench.sh yb:/tmp/run-bench.sh
