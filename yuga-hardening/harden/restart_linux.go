@@ -40,8 +40,13 @@ func stepRestartYugabyted(ctx context.Context, e *Env) error {
 		"PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8",
 		"YSQL_PASSWORD=" + e.Creds[KeyYSQLPassword],
 	}
+	// yugabyted logs in to YCQL to check the node. On the first run the
+	// admin role does not exist yet, so it uses cassandra's default password
+	// (locked down right after by the ycql-accounts step).
 	if e.Creds[KeyYCQLUser] != "" {
 		cmd.Env = append(cmd.Env, "YCQL_USER="+e.Creds[KeyYCQLUser], "YCQL_PASSWORD="+e.Creds[KeyYCQLPassword])
+	} else {
+		cmd.Env = append(cmd.Env, "YCQL_USER=cassandra", "YCQL_PASSWORD=cassandra")
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
 	// The servers inherit the umask (CIS 2.1).

@@ -319,6 +319,17 @@ func (e *Env) tlsActive() bool {
 	return strings.EqualFold(v, "true")
 }
 
+// secured reports whether authentication and client TLS are active, either
+// already (re-run) or because this run restarted the servers with them.
+func (e *Env) secured() bool {
+	if e.Target == TargetYugabyted && !e.Opts.Skip["restart"] {
+		return true
+	}
+	a, _, _ := e.Node.TServer.Flag("use_cassandra_authentication")
+	t, _, _ := e.Node.TServer.Flag("use_client_to_server_encryption")
+	return strings.EqualFold(a, "true") && strings.EqualFold(t, "true")
+}
+
 func stepSnapshots(ctx context.Context, e *Env) error {
 	if e.Node.MasterAddresses() == "" {
 		return softf("no master addresses known")

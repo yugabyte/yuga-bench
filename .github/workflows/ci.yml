@@ -138,8 +138,9 @@ jobs:
       - name: Start ${{ matrix.image }} (stock yugabyted, background)
         run: |
           # yugabyted runs in the background (not as PID 1) so it can be
-          # restarted; SYS_TIME lets chronyd discipline the clock (1.7).
-          docker run -d --name yb --cap-add SYS_TIME "${{ matrix.image }}" sleep infinity
+          # restarted. A container uses the host's clock, so --pid=host lets
+          # yuga-hardening and yuga-bench see the host's time daemon (1.7).
+          docker run -d --name yb --pid=host "${{ matrix.image }}" sleep infinity
           docker exec yb /home/yugabyte/bin/yugabyted start --base_dir "$BASE" --background true
           for i in $(seq 1 60); do
             if docker exec yb bash -c 'bin/ysqlsh -h "$(hostname)" -c "select 1"' >/dev/null 2>&1; then

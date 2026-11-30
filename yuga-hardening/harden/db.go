@@ -108,30 +108,54 @@ func stepYSQLAccounts(ctx context.Context, e *Env) error {
 
 // ---- 5.2, 5.3 ---------------------------------------------------------------------
 
+// YCQL refuses role management from anonymous sessions, so this step runs
+// after the secure restart: it logs in as the admin role (re-runs) or as
+// cassandra with its default password (first run), creates the admin role,
+// then locks cassandra down from the admin session.
 func stepYCQLAccounts(ctx context.Context, e *Env) error {
 	s := e.Node.TServer
 	if v, _, _ := s.Flag("start_cql_proxy"); strings.EqualFold(v, "false") {
 		e.logf("ycql-accounts", "YCQL is disabled on this tserver; nothing to do")
 		return nil
 	}
+	if !e.secured() {
+		return softf("YCQL authentication is not active yet; re-run 'yuga-hardening apply' after restarting the servers")
+	}
 	bind, _, _ := s.Flag("cql_proxy_bind_address")
 	host, port := collect.SplitHostPortDefault(bind, "9042")
 	if host == "" || host == "0.0.0.0" || host == "::" {
 		host = e.Host
 	}
-	authOn := flagTrue(s, "use_cassandra_authentication")
-	tlsOn := flagTrue(s, "use_client_to_server_encryption")
-	opts := collect.YCQLOptions{Host: host, Port: port, TLS: tlsOn, Timeout: 15 * time.Second}
-	if tlsOn {
-		opts.CAFile = filepath.Join(e.Settings.CertsDir, "ca.crt")
+	base := collect.YCQLOptions{Host: host, Port: port, TLS: true, CAFile: filepath.Join(e.Settings.CertsDir, "ca.crt"),
+		Timeout: 15 * time.Second}
+	login := func(user, pw string) collect.YCQL {
+		o := base
+		o.User, o.Password = user, pw
+		return collect.NewYCQL(o)
 	}
-	if authOn {
-		opts.User, opts.Password = e.Creds[KeyYCQLUser], e.Creds[KeyYCQLPassword]
-		if opts.User == "" || opts.Password == "" {
-			return fmt.Errorf("YCQL authentication is already on; export YB_YCQL_USER and YB_YCQL_PASSWORD of a superuser")
+	admin := e.Opts.YCQLAdminRole
+
+	// Find a superuser session: the admin from a previous run, else cassandra.
+	var c collect.YCQL
+	if e.Creds[KeyYCQLUser] != "" && e.Creds[KeyYCQLPassword] != "" {
+		cand := login(e.Creds[KeyYCQLUser], e.Creds[KeyYCQLPassword])
+		if ok, err := waitLogin(ctx, cand, e.Creds[KeyYCQLUser], e.Creds[KeyYCQLPassword]); err == nil && ok {
+			c = cand
 		}
 	}
-	c := collect.NewYCQL(opts)
+	if c == nil {
+		cand := login("cassandra", "cassandra")
+		ok, err := waitLogin(ctx, cand, "cassandra", "cassandra")
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return fmt.Errorf("cannot log in to YCQL as cassandra with the default password or with %s; "+
+				"export YB_YCQL_USER and YB_YCQL_PASSWORD of a superuser", e.CredsPath())
+		}
+		c = cand
+	}
+
 	roles, err := c.Query(ctx, "SELECT role, is_superuser, can_login FROM system_auth.roles")
 	if err != nil {
 		return err
@@ -140,7 +164,6 @@ func stepYCQLAccounts(ctx context.Context, e *Env) error {
 	for _, r := range roles {
 		exists[r["role"]] = r
 	}
-	admin := e.Opts.YCQLAdminRole
 	adminPw := ""
 	if e.Creds[KeyYCQLUser] == admin {
 		adminPw = e.Creds[KeyYCQLPassword]
@@ -162,19 +185,43 @@ func stepYCQLAccounts(ctx context.Context, e *Env) error {
 		}
 		e.logf("ycql-accounts", "YCQL superuser %s ready (password saved to %s)", admin, e.CredsPath())
 	}
-	if r, ok := exists["cassandra"]; ok && (truthy(r["is_superuser"]) || truthy(r["can_login"])) {
-		pw, err := NewPassword(32)
-		if err != nil {
-			return err
-		}
-		if _, err := c.Query(ctx, fmt.Sprintf("ALTER ROLE cassandra WITH PASSWORD = '%s' AND SUPERUSER = false AND LOGIN = false", pw)); err != nil {
-			return err
-		}
-		e.logf("ycql-accounts", "cassandra: random password, SUPERUSER=false, LOGIN=false")
-	} else {
+
+	r, ok := exists["cassandra"]
+	if !ok || (!truthy(r["is_superuser"]) && !truthy(r["can_login"])) {
 		e.logf("ycql-accounts", "cassandra is already locked down")
+		return nil
 	}
+	ac := login(admin, adminPw)
+	if ok, err := waitLogin(ctx, ac, admin, adminPw); err != nil || !ok {
+		return fmt.Errorf("cannot log in as the new admin role %s: %v", admin, err)
+	}
+	pw, err := NewPassword(32)
+	if err != nil {
+		return err
+	}
+	if _, err := ac.Query(ctx, fmt.Sprintf("ALTER ROLE cassandra WITH PASSWORD = '%s' AND SUPERUSER = false AND LOGIN = false", pw)); err != nil {
+		return err
+	}
+	e.logf("ycql-accounts", "cassandra: random password, SUPERUSER=false, LOGIN=false")
 	return nil
+}
+
+// waitLogin retries a YCQL login while the servers finish starting.
+func waitLogin(ctx context.Context, c collect.YCQL, user, pw string) (bool, error) {
+	var lastErr error
+	for i := 0; i < 12; i++ {
+		ok, err := c.ProbeLogin(ctx, user, pw)
+		if err == nil {
+			return ok, nil
+		}
+		lastErr = err
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(5 * time.Second):
+		}
+	}
+	return false, lastErr
 }
 
 func flagTrue(s *collect.Server, name string) bool {

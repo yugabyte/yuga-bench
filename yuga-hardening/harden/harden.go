@@ -152,9 +152,6 @@ func Steps(e *Env) []Step {
 		{Name: "ysql-accounts", Controls: []string{"5.7", "3.2", "7.4"},
 			Summary: "set a random password for the yugabyte role (stored as a SCRAM hash), create the pgaudit and pgcrypto extensions",
 			Apply:   stepYSQLAccounts},
-		{Name: "ycql-accounts", Controls: []string{"5.2", "5.3"},
-			Summary: fmt.Sprintf("create YCQL superuser %q; give cassandra a random password, no superuser, no login", e.Opts.YCQLAdminRole),
-			Apply:   stepYCQLAccounts},
 		{Name: "flags", Controls: []string{"3.1.x", "3.2", "3.3", "5.1", "5.6", "5.8", "5.9", "6.2", "7.1", "7.2", "7.3"},
 			Summary: fmt.Sprintf("write hardening flagfiles %s and %s", e.FlagfilePath("master"), e.FlagfilePath("tserver")),
 			Apply:   stepFlags},
@@ -174,6 +171,9 @@ func Steps(e *Env) []Step {
 			Apply:   stepRestartManual})
 	}
 	steps = append(steps,
+		Step{Name: "ycql-accounts", Controls: []string{"5.2", "5.3"},
+			Summary: fmt.Sprintf("after the secure restart: create YCQL superuser %q; give cassandra a random password, no superuser, no login", e.Opts.YCQLAdminRole),
+			Apply:   stepYCQLAccounts},
 		Step{Name: "snapshots", Controls: []string{"8.1"},
 			Summary: fmt.Sprintf("create snapshot schedules (every %d min, keep %d min) for YSQL databases", e.Opts.SnapshotIntervalMin, e.Opts.SnapshotRetentionMin),
 			Apply:   stepSnapshots},
