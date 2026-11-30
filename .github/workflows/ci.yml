@@ -18,7 +18,8 @@ env:
   # before GA) is skipped with a notice and picked up automatically later.
   YB_SERIES: "2025.2 2026.1 2026.2"
   # One default profile per release family (applies_to in each file).
-  PROFILES: test/e2e/profiles
+  PROFILES: test/e2e/profiles/default
+  HARDENED_PROFILES: test/e2e/profiles/hardened
 
 jobs:
   test:
@@ -109,3 +110,78 @@ jobs:
           pattern: e2e-*-${{ github.run_attempt }}
           path: reports
       - run: go run ./test/e2e consistency -profiles "$PROFILES" reports/*/report.json
+
+  # Apply yuga-hardening to a stock node, then yuga-bench must pass:
+  # no control FAILs and every automated control PASSes.
+  hardened:
+    needs: [test, resolve]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.resolve.outputs.matrix) }}
+    name: hardened (${{ matrix.series }})
+    env:
+      BASE: /home/yugabyte/var
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o yuga-bench ./cmd/yuga-bench
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o yuga-hardening ./yuga-hardening
+      - name: Start ${{ matrix.image }} (stock yugabyted, background)
+        run: |
+          # yugabyted runs in the background (not as PID 1) so it can be
+          # restarted; SYS_TIME lets chronyd discipline the clock (1.7).
+          docker run -d --name yb --cap-add SYS_TIME "${{ matrix.image }}" sleep infinity
+          docker exec yb /home/yugabyte/bin/yugabyted start --base_dir "$BASE" --background true
+          for i in $(seq 1 60); do
+            if docker exec yb bash -c 'bin/ysqlsh -h "$(hostname)" -c "select 1"' >/dev/null 2>&1; then
+              echo "YugabyteDB is up after $((i*5))s"; exit 0
+            fi
+            sleep 5
+          done
+          docker exec yb bash -c "tail -50 $BASE/logs/yugabyted.log" || true
+          echo "::error::YugabyteDB did not become ready"; exit 1
+      - name: yuga-hardening plan
+        run: |
+          docker cp yuga-hardening yb:/tmp/yuga-hardening
+          docker cp yuga-bench yb:/tmp/yuga-bench
+          docker exec -u 0 yb /tmp/yuga-hardening plan
+      - name: yuga-hardening apply
+        run: docker exec -u 0 yb /tmp/yuga-hardening apply --yes | tee hardening.log
+      - name: Run yuga-bench on the hardened node
+        run: |
+          mkdir -p out && cp hardening.log out/
+          cat > run-bench.sh <<'EOF'
+          set -a; . "$BASE/hardening/credentials.env"; set +a
+          export YB_YCQL_PASSWORD="$YCQL_PASSWORD"
+          /tmp/yuga-bench --policy "$BASE/hardening/yuga-bench-policy.yaml" --ycql-user "$YCQL_USER" "$@"
+          EOF
+          docker cp run-bench.sh yb:/tmp/run-bench.sh
+          docker exec -u 0 -e BASE="$BASE" yb bash /tmp/run-bench.sh --no-color -v | tee out/report.txt
+          docker exec -u 0 -e BASE="$BASE" yb bash /tmp/run-bench.sh --format json --output /tmp/report.json
+          docker exec -u 0 -e BASE="$BASE" yb bash /tmp/run-bench.sh --format html --output /tmp/report.html
+          docker cp yb:/tmp/report.json out/report.json
+          docker cp yb:/tmp/report.html out/report.html
+      - name: Verify the run did not break
+        run: go run ./test/e2e verify -series "${{ matrix.series }}" out/report.json
+      - name: yuga-bench must pass (no FAIL, all automated PASS)
+        run: go run ./test/e2e assert -no-fail -automated-pass out/report.json
+      - name: Check against the hardened profile for ${{ matrix.series }}
+        run: |
+          if ls "$HARDENED_PROFILES"/*.yaml >/dev/null 2>&1; then
+            go run ./test/e2e check -profiles "$HARDENED_PROFILES" out/report.json
+          else
+            echo "::notice::no hardened profiles yet; collecting reports"
+          fi
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker exec yb bash -c "ls -la $BASE $BASE/hardening; tail -80 $BASE/logs/yugabyted.log; tail -40 $BASE/logs/tserver/yb-tserver.INFO" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hardened-${{ matrix.series }}-${{ github.run_attempt }}
+          path: out/

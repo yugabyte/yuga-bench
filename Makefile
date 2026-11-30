@@ -12,6 +12,7 @@ all: lint test build
 
 build:
 	CGO_ENABLED=0 go build -trimpath -ldflags '$(LDFLAGS)' -o bin/$(BINARY) ./cmd/yuga-bench
+	CGO_ENABLED=0 go build -trimpath -ldflags '-s -w -X main.Version=$(VERSION)' -o bin/yuga-hardening ./yuga-hardening
 
 test:
 	go test -race -cover ./...
@@ -28,6 +29,8 @@ cross:
 	for arch in amd64 arm64; do \
 	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags '$(LDFLAGS)' \
 	    -o dist/$(BINARY)_linux_$$arch ./cmd/yuga-bench; \
+	  CGO_ENABLED=0 GOOS=linux GOARCH=$$arch go build -trimpath -ldflags '-s -w -X main.Version=$(VERSION)' \
+	    -o dist/yuga-hardening_linux_$$arch ./yuga-hardening; \
 	done
 
 image:
@@ -35,4 +38,5 @@ image:
 
 clean:
 	go clean
-	rm -f bin/$(BINARY) dist/$(BINARY)_linux_amd64 dist/$(BINARY)_linux_arm64
+	rm -f bin/$(BINARY) bin/yuga-hardening dist/$(BINARY)_linux_amd64 dist/$(BINARY)_linux_arm64 \
+	  dist/yuga-hardening_linux_amd64 dist/yuga-hardening_linux_arm64

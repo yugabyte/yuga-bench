@@ -3,9 +3,10 @@
 //
 //	go run ./test/e2e resolve 2025.2 2026.1 2026.2     # GitHub Actions matrix JSON
 //	go run ./test/e2e verify -series 2025.2 report.json
-//	go run ./test/e2e consistency -profiles test/e2e/profiles a/report.json b/report.json
-//	go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/yugabyted-default-2026.yaml reports/*.json
-//	go run ./test/e2e check -profiles test/e2e/profiles report.json
+//	go run ./test/e2e consistency -profiles test/e2e/profiles/default a/report.json b/report.json
+//	go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/default/yugabyted-default-2026.yaml reports/*.json
+//	go run ./test/e2e check -profiles test/e2e/profiles/default report.json
+//	go run ./test/e2e assert -no-fail -automated-pass report.json      # hardened node
 package main
 
 import (
@@ -38,6 +39,8 @@ func main() {
 		err = profile(os.Args[2:])
 	case "check":
 		err = check(os.Args[2:])
+	case "assert":
+		err = assertCmd(os.Args[2:])
 	default:
 		usage()
 	}
@@ -48,7 +51,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: e2e resolve|verify|consistency|profile|check ...")
+	fmt.Fprintln(os.Stderr, "usage: e2e resolve|verify|consistency|profile|check|assert ...")
 	os.Exit(2)
 }
 
@@ -254,6 +257,33 @@ func check(args []string) error {
 	}
 	if failed {
 		return fmt.Errorf("results deviate from the default profile; if the change is intended, regenerate the profile")
+	}
+	return nil
+}
+
+// assertCmd enforces the hardened-node bar: no control FAILs and every
+// automated (scored) control PASSes.
+func assertCmd(args []string) error {
+	fs := flag.NewFlagSet("assert", flag.ExitOnError)
+	noFail := fs.Bool("no-fail", true, "no control may FAIL")
+	autoPass := fs.Bool("automated-pass", true, "every automated control must PASS")
+	_ = fs.Parse(args)
+	failed := false
+	for _, path := range fs.Args() {
+		r, err := e2e.LoadReport(path)
+		if err != nil {
+			return err
+		}
+		for _, p := range e2e.Assert(r, *noFail, *autoPass) {
+			fmt.Printf("::error title=hardened node does not pass (%s)::%s\n", r.Metadata.YBVersion, p)
+			failed = true
+		}
+		if !failed {
+			fmt.Printf("%s (%s): no FAIL, all automated controls PASS (score %.1f%%)\n", path, r.Metadata.YBVersion, r.Totals.Score)
+		}
+	}
+	if failed {
+		return fmt.Errorf("hardened node does not pass yuga-bench")
 	}
 	return nil
 }

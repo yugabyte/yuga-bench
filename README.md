@@ -19,6 +19,9 @@ Kubernetes: a single static binary you copy to the DB node and run there.
 
 A sample report generated from test data is in [docs/sample-report.html](docs/sample-report.html).
 
+To bring a node into compliance, see [yuga-hardening](yuga-hardening/README.md): it configures a
+DB node so that yuga-bench passes, and CI proves it on every change.
+
 ## Quick start
 
 Run it **on a DB node**: one node of the universe that runs `yb-tserver` (with or without a
@@ -249,8 +252,8 @@ on demand:
 
 | Profile | Applies to | PASS | FAIL | Notes |
 |---|---|---|---|---|
-| [yugabyted-default-2025.yaml](test/e2e/profiles/yugabyted-default-2025.yaml) | 2025.x | 22 | 24 | servers run as root in the 2025.2 image (1.6 FAIL) |
-| [yugabyted-default-2026.yaml](test/e2e/profiles/yugabyted-default-2026.yaml) | 2026.x | 23 | 23 | servers run as non-root `yugabyte` (1.6 PASS) |
+| [yugabyted-default-2025.yaml](test/e2e/profiles/default/yugabyted-default-2025.yaml) | 2025.x | 22 | 24 | servers run as root in the 2025.2 image (1.6 FAIL) |
+| [yugabyted-default-2026.yaml](test/e2e/profiles/default/yugabyted-default-2026.yaml) | 2026.x | 23 | 23 | servers run as non-root `yugabyte` (1.6 PASS) |
 
 A new series in a family (e.g. 2026.2) must match that family's profile, so a regression in
 the default posture fails CI. When a check or a YugabyteDB default changes on purpose,
@@ -258,7 +261,7 @@ regenerate the profile from a run's artifacts and review the diff:
 
 ```bash
 gh run download <run-id> -p 'e2e-*' -D reports
-go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/yugabyted-default-2026.yaml reports/*/report.json
+go run ./test/e2e profile -applies-to 2026 -o test/e2e/profiles/default/yugabyted-default-2026.yaml reports/*/report.json
 ```
 
 A new release family (2027) needs a new profile before CI passes for it.
