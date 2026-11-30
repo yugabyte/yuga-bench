@@ -109,7 +109,10 @@ func (y *pgYSQL) config(db, user, password string, tcp bool) (*pgx.ConnConfig, e
 			return nil, err
 		}
 		cfg.Host = y.opts.SocketDir
-		port, _ := strconv.Atoi(y.opts.Port)
+		port, err := strconv.ParseUint(y.opts.Port, 10, 16)
+		if err != nil {
+			return nil, fmt.Errorf("YSQL port %q: %w", y.opts.Port, err)
+		}
 		cfg.Port = uint16(port)
 		cfg.User, cfg.Password, cfg.Database = user, password, db
 		cfg.ConnectTimeout = y.opts.Timeout

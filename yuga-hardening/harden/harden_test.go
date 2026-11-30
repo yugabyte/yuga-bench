@@ -210,3 +210,30 @@ func TestPrepareDetectsYugabyted(t *testing.T) {
 		t.Fatalf("flagfile target: %v %+v", err, e)
 	}
 }
+
+// chownTree must not follow a symlink out of the tree it was given.
+func TestChownTreeStaysInside(t *testing.T) {
+	outside := t.TempDir()
+	for _, f := range []string{"a", "b"} {
+		if err := os.WriteFile(filepath.Join(outside, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "file"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	n, err := chownTree(dir, os.Getuid(), os.Getgid(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 3 { // ".", "file" and the symlink itself
+		t.Fatalf("changed %d entries, want 3", n)
+	}
+	if _, err := chownTree(filepath.Join(dir, "link"), os.Getuid(), os.Getgid(), nil); err == nil {
+		t.Fatal("chownTree accepted a symlink as its root")
+	}
+}

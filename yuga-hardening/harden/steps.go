@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -203,7 +202,8 @@ func includeFlagfile(serverFlagfile, include string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(serverFlagfile, data, st.Mode().Perm())
+	// The flagfile is the one the running server was started with (root-only /proc).
+	return os.WriteFile(serverFlagfile, data, st.Mode().Perm()) //nolint:gosec // G703, see above
 }
 
 // ---- ownership (yugabyted) ---------------------------------------------------------
@@ -257,14 +257,7 @@ func stepOwnership(_ context.Context, e *Env) error {
 		if err := checkTraversable(d, uid); err != nil {
 			return err
 		}
-		n := 0
-		err := filepath.WalkDir(d, func(p string, _ fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			n++
-			return os.Lchown(p, uid, gid)
-		})
+		n, err := chownTree(d, uid, gid, nil)
 		if err != nil {
 			return err
 		}
@@ -426,7 +419,7 @@ func stepBenchPolicy(_ context.Context, e *Env) error {
 ycql_superusers: [%s]
 ycql_allowed_bind_addresses: [%q]
 `, e.BenchPolicyPath(), e.Opts.YCQLAdminRole, host)
-	if err := os.WriteFile(e.BenchPolicyPath(), []byte(content), 0o644); err != nil {
+	if err := os.WriteFile(e.BenchPolicyPath(), []byte(content), 0o600); err != nil {
 		return err
 	}
 	e.logf("bench-policy", "wrote %s", e.BenchPolicyPath())

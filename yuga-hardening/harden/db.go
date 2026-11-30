@@ -227,11 +227,6 @@ func waitLogin(ctx context.Context, c collect.YCQL, user, pw string) (bool, erro
 	return false, lastErr
 }
 
-func flagTrue(s *collect.Server, name string) bool {
-	v, _, _ := s.Flag(name)
-	return truthy(v)
-}
-
 func truthy(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "true", "1", "yes", "on":

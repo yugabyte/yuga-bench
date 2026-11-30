@@ -115,7 +115,8 @@ TimeoutStartSec=600
 WantedBy=multi-user.target
 `, e.Opts.OSUser, e.Opts.OSGroup, e.BaseDir, home, envFile,
 		e.Yugabyted, strings.Join(e.yugabytedArgs(), " "), e.Yugabyted, e.BaseDir)
-	return os.WriteFile(UnitPath, []byte(unit), 0o644)
+	// Units are world-readable by convention; the passwords are in the 0600 EnvironmentFile.
+	return os.WriteFile(UnitPath, []byte(unit), 0o644) //nolint:gosec // G306, see above
 }
 
 // startDetached launches foreground yugabyted in its own session so it
@@ -129,13 +130,13 @@ func (e *Env) startDetached(uid, gid int, home string) error {
 	}
 	defer logf.Close()
 	_ = os.Chown(logPath, uid, gid)
-	cmd := exec.Command(e.Yugabyted, e.yugabytedArgs()...)
+	cmd := exec.Command(e.Yugabyted, e.yugabytedArgs()...) //nolint:gosec // G204: the yugabyted of the running node
 	cmd.Dir = e.BaseDir
 	cmd.Env = append([]string{"HOME=" + home, "USER=" + e.Opts.OSUser, "LOGNAME=" + e.Opts.OSUser,
 		"PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8"}, e.yugabytedEnv()...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, logf, logf
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true,
-		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}} //nolint:gosec // G115: ids from the user database
 	old := syscall.Umask(0o077) // inherited by yugabyted and the servers (2.1)
 	err = cmd.Start()
 	syscall.Umask(old)
@@ -151,6 +152,10 @@ func (e *Env) startDetached(uid, gid int, home string) error {
 // (<tmp_dir>/.yb.<host>:<port>, see src/yb/util/pg_util.cc). Otherwise the
 // restarted tserver fails with "shm_open: Permission denied" or postgres
 // cannot create its Unix socket. Called only after the servers stopped.
+//
+// Both locations are writable by other users, so only entries owned by root
+// (left by servers that ran as root) are taken, symlinks are never followed,
+// and directories go through chownTree.
 func (e *Env) fixSharedMemory(uid, gid int) {
 	tmp, _, _ := e.Node.TServer.Flag("tmp_dir")
 	if tmp == "" {
@@ -159,18 +164,23 @@ func (e *Env) fixSharedMemory(uid, gid int) {
 	segs, _ := filepath.Glob("/dev/shm/yb_shm-*")
 	socks, _ := filepath.Glob(filepath.Join(tmp, ".yb.*"))
 	n := 0
-	for _, root := range append(segs, socks...) {
-		_ = filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+	for _, p := range append(segs, socks...) {
+		st, err := os.Lstat(p)
+		if err != nil || !ownedBy(st, 0) {
+			continue
+		}
+		switch {
+		case st.Mode().IsRegular():
+			if os.Lchown(p, uid, gid) == nil {
+				n++
+			}
+		case st.IsDir():
+			c, err := chownTree(p, uid, gid, func(st fs.FileInfo) bool { return ownedBy(st, uid) })
 			if err != nil {
-				return nil
+				e.logf("restart", "%s: %v", p, err)
 			}
-			if st, err := os.Lstat(p); err == nil && !ownedBy(st, uid) {
-				if os.Lchown(p, uid, gid) == nil {
-					n++
-				}
-			}
-			return nil
-		})
+			n += c
+		}
 	}
 	if n > 0 {
 		e.logf("restart", "handed %d stale shared memory / socket file(s) to %s", n, e.Opts.OSUser)
