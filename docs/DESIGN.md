@@ -4,9 +4,11 @@
 
 1. Check a YugabyteDB node against the current CIS YugabyteDB Benchmark (v2.0.0, June 2026).
 2. Be as easy to deploy as kube-bench / linux-bench: one file, no runtime dependencies,
-   runs on hardened database hosts, scriptable in CI and fleet tooling.
-3. Produce evidence an auditor can use, not just pass/fail.
-4. Make the next benchmark revision a data change, not a rewrite.
+   runs on a hardened DB node, scriptable in CI.
+3. Audit a single DB node. A universe is expected to be configured consistently, so one
+   node's report represents the cluster; comparing nodes is out of scope.
+4. Produce evidence an auditor can use, not just pass/fail.
+5. Make the next benchmark revision a data change, not a rewrite.
 
 ## Why the v1 tool was replaced
 
@@ -90,7 +92,7 @@ Design rules:
   which source was used.
 - **Never guess silently.** If evidence cannot be collected the check is `WARN` with the reason,
   never `PASS`.
-- **Node-local, read-only.** No configuration is changed. The only writes are the report file.
+- **Single DB node, read-only.** yuga-bench requires a local `yb-tserver` and no configuration is changed. The only writes are the report file.
   The only "active" actions are the default-credential login probes (5.2, 5.7), which follow the
   benchmark audit and can be disabled with `--no-probes`.
 - **Testable without a cluster.** Host access goes through a relocatable root (`--host-root`)
@@ -100,6 +102,5 @@ Design rules:
 ## Future work
 
 - Heimdall JSON / XCCDF results output; ASFF.
-- Optional fleet mode: run against all nodes listed by the master API over SSH and merge reports.
 - Encryption-at-rest evidence for 7.4 (`yb-admin is_encryption_enabled`).
 - Diff the definitions against CIS YugabyteDB 2.0.1 when published.

@@ -85,11 +85,13 @@ func NewRoot() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "yuga-bench",
 		Short: "Check a YugabyteDB node against the CIS YugabyteDB Benchmark",
-		Long: `yuga-bench runs the CIS YugabyteDB Benchmark checks on the node it runs on.
-It inspects the local yb-master / yb-tserver processes, their gflags, the YSQL
-and YCQL endpoints and OS settings, and writes a report.
+		Long: `yuga-bench runs the CIS YugabyteDB Benchmark checks on the DB node it runs on.
+It inspects the local yb-tserver (and yb-master, if co-located), their gflags,
+the YSQL and YCQL endpoints and OS settings, and writes a report.
 
-Run it on every node of the universe (like kube-bench on every Kubernetes node).`,
+Run it on one DB node (a node running yb-tserver). The universe is expected to
+have a consistent configuration across nodes, so one node's report represents
+the cluster.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -183,8 +185,11 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 	if err != nil {
 		return err
 	}
-	if node.Master == nil && node.TServer == nil {
-		return errors.New("no yb-master or yb-tserver process found on this node; run yuga-bench on a YugabyteDB node (or pass --host-root)")
+	if node.TServer == nil {
+		if node.Master != nil {
+			return errors.New("this node runs only yb-master; run yuga-bench on a DB node (one running yb-tserver)")
+		}
+		return errors.New("no yb-tserver process found on this node; run yuga-bench on a YugabyteDB DB node (or pass --host-root)")
 	}
 
 	var warnings []string

@@ -1,16 +1,16 @@
 # yuga-bench
 
-**yuga-bench** checks a YugabyteDB node against the
+**yuga-bench** checks a YugabyteDB DB node against the
 [CIS YugabyteDB Benchmark](https://www.cisecurity.org/benchmark/yugabytedb) and writes a
-report. It is to YugabyteDB what [kube-bench](https://github.com/aquasecurity/kube-bench)
-is to Kubernetes: a single static binary you drop on each database VM and run.
+report. It works like [kube-bench](https://github.com/aquasecurity/kube-bench) does for
+Kubernetes: a single static binary you copy to the DB node and run there.
 
 - Implements **all 54 recommendations of CIS YugabyteDB Benchmark v2.0.0** (30 automated, 24 manual).
 - Reads the *running* configuration: server processes, effective gflags (`/api/v1/varz`),
   YSQL (`pg_settings`, catalogs, `pg_hba_file_rules`), YCQL (`system_auth`), the master API,
   `yb-admin`, and OS state (`/proc`, `/etc/passwd`, systemd units, sudoers, time sync).
 - Reports as **text, JSON, JUnit XML, CSV or a self-contained HTML** file;
-  `--exit-code` makes it a CI/CD or fleet-compliance gate.
+  `--exit-code` makes it a CI/CD or compliance gate.
 - No runtime dependencies on the host: no Python, no `psql`, no libpq.
   Linux `amd64` and `arm64`, also as `.deb`, `.rpm` and a container image.
 
@@ -21,9 +21,10 @@ A sample report generated from test data is in [docs/sample-report.html](docs/sa
 
 ## Quick start
 
-Run it **on every node** of the universe (masters and tservers), like kube-bench on every
-Kubernetes node. Most checks are node-local; cluster-wide ones (1.3, 4.x, 5.x, 8.1) give
-the same answer on every node.
+Run it **on a DB node**: one node of the universe that runs `yb-tserver` (with or without a
+co-located `yb-master`). It must run on the node itself, because about a third of the controls
+read local state (`/proc`, flagfiles, `/etc`, systemd, the YSQL Unix socket, `yb-admin`).
+See [Scope](#scope) for why one node is enough.
 
 ```bash
 # 1. Install (pick your architecture)
@@ -65,7 +66,7 @@ failed logins would trigger alerts or lockouts.
 | `FAIL` | The control is not satisfied (automated controls, or manual ones with an explicit pass/fail criterion such as a default password that works). |
 | `WARN` | Needs review: a manual control with findings, or evidence that could not be collected (the reason says why). |
 | `INFO` | Evidence collected for a manual control; a person must confirm it against policy. |
-| `SKIP` | Not applicable on this node (e.g. tserver checks on a master-only node). |
+| `SKIP` | Not applicable to this deployment (e.g. YCQL checks when YCQL is disabled with `--start_cql_proxy=false`). |
 
 The *automated compliance* score is the share of CIS "Automated" controls that `PASS`.
 
@@ -104,23 +105,27 @@ ycql_allowed_bind_addresses: [10.20.0.11]
 See [examples/policy.example.yaml](examples/policy.example.yaml). Unknown keys are rejected so
 a typo cannot silently fall back to a default.
 
-## Running across a fleet
+## Scope
 
-**Ansible**
+yuga-bench audits **one DB node**: a node running `yb-tserver`. It refuses to run on a node
+without one (a dedicated-master node, or a host with no YugabyteDB processes).
 
-```yaml
-- hosts: yugabyte
-  become: true
-  tasks:
-    - copy: {src: yuga-bench, dest: /usr/local/bin/yuga-bench, mode: "0755"}
-    - command: >
-        yuga-bench --format json --output /var/tmp/yuga-bench.json
-        --policy /etc/yuga-bench/policy.yaml --exit-code 0
-      environment: {YB_YSQL_PASSWORD: "{{ ysql_password }}"}
-    - fetch: {src: /var/tmp/yuga-bench.json, dest: "reports/{{ inventory_hostname }}.json", flat: true}
-```
+A YugabyteDB universe is expected to have a **consistent configuration on every node**:
+the same gflags, YSQL settings, HBA rules, TLS setup and OS hardening, as YugabyteDB Anywhere
+or any templated deployment produces. One DB node's report therefore stands for the cluster:
 
-**Container** (host filesystem mounted read-only):
+- **Cluster-wide by nature** (same answer from any node): 1.3 cluster health, 1.5 version,
+  4.x YSQL privileges and RLS, 5.2–5.4 YCQL roles, 5.7–5.9, 6.x HBA, 7.4, 8.1 snapshot schedules.
+- **Read from this node, assumed identical on the others**: gflags and YSQL settings
+  (3.x, 5.1, 5.5, 5.6, 7.1–7.3), OS state (1.2, 1.4, 1.6, 1.7, 2.1, 4.1). For 7.2, a co-located
+  `yb-master` is checked too; remote masters are assumed to use the same TLS flags.
+
+If nodes might have drifted apart, that is a configuration-management problem to fix first;
+yuga-bench does not compare nodes.
+
+## Running in a container
+
+Host filesystem mounted read-only, on the DB node:
 
 ```bash
 docker run --rm --net=host --pid=host -u 0 -v /:/host:ro \
