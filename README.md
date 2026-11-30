@@ -250,7 +250,9 @@ newest patched Go (`go-version: stable`); `go.mod`'s `go` line is only the minim
 | `e2e`, `consistency`, `hardened` | see below |
 | `ci-ok` | any job above that did not succeed; the one check branch protection needs to require |
 
-Actions are pinned to commit SHAs. Dependabot ([dependabot.yml](.github/dependabot.yml)) proposes
+Every tool here is open source: golangci-lint (GPL-3.0) with gosec (Apache-2.0), govulncheck
+(BSD-3-Clause), actionlint (MIT) with shellcheck (GPL-3.0), and goreleaser OSS (MIT). Keep it
+that way; code review comes from Agent-K. Actions are pinned to commit SHAs. Dependabot ([dependabot.yml](.github/dependabot.yml)) proposes
 weekly updates for Go modules, the actions and the Dockerfile base images.
 
 ### End-to-end CI against real releases
