@@ -128,8 +128,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o yuga-bench ./cmd/yuga-bench
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o yuga-hardening ./yuga-hardening
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/yuga-bench ./cmd/yuga-bench
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/yuga-hardening ./yuga-hardening
       - name: Start ${{ matrix.image }} (stock yugabyted, background)
         run: |
           # yugabyted runs in the background (not as PID 1) so it can be
@@ -146,8 +146,8 @@ jobs:
           echo "::error::YugabyteDB did not become ready"; exit 1
       - name: yuga-hardening plan
         run: |
-          docker cp yuga-hardening yb:/tmp/yuga-hardening
-          docker cp yuga-bench yb:/tmp/yuga-bench
+          docker cp bin/yuga-hardening yb:/tmp/yuga-hardening
+          docker cp bin/yuga-bench yb:/tmp/yuga-bench
           docker exec -u 0 yb /tmp/yuga-hardening plan
       - name: yuga-hardening apply
         run: docker exec -u 0 yb /tmp/yuga-hardening apply --yes | tee hardening.log
