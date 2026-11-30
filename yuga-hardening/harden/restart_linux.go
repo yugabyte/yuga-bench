@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"math"
 	"net"
 	"os"
 	"os/exec"
@@ -135,8 +136,11 @@ func (e *Env) startDetached(uid, gid int, home string) error {
 	cmd.Env = append([]string{"HOME=" + home, "USER=" + e.Opts.OSUser, "LOGNAME=" + e.Opts.OSUser,
 		"PATH=" + os.Getenv("PATH"), "LANG=C.UTF-8"}, e.yugabytedEnv()...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, logf, logf
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true,
-		Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}} //nolint:gosec // G115: ids from the user database
+	cred, err := credential(uid, gid)
+	if err != nil {
+		return err
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Credential: cred}
 	old := syscall.Umask(0o077) // inherited by yugabyted and the servers (2.1)
 	err = cmd.Start()
 	syscall.Umask(old)
@@ -144,6 +148,14 @@ func (e *Env) startDetached(uid, gid int, home string) error {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// credential is who yugabyted runs as: the dedicated OS user, never root.
+func credential(uid, gid int) (*syscall.Credential, error) {
+	if uid <= 0 || uid > math.MaxUint32 || gid < 0 || gid > math.MaxUint32 {
+		return nil, fmt.Errorf("refusing to start yugabyted as uid %d, gid %d", uid, gid)
+	}
+	return &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}, nil
 }
 
 // fixSharedMemory hands runtime files left by servers that ran as another
