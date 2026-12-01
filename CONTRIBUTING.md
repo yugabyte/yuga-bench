@@ -79,8 +79,9 @@ Then:
 - CI runs on every pull request. The `ci-ok` check passes only when every other job does,
   including the scans for secrets (gitleaks) and vulnerable dependencies (govulncheck,
   OSV-Scanner). The full list is in [README.md](README.md#checks-on-every-pr).
-- A maintainer with write access must approve the pull request. Nobody can push to `master`
-  directly.
+- Every pull request gets an automated code review, and the `agentk-review` check stays red
+  until that review is posted. Resolve every review thread, including the automated
+  reviewer's, before merging. Nobody can push to `master` directly.
 - Pull requests are squash-merged, so the title becomes the commit message on `master`. Write it
   in the imperative, for example "Check that log_connections is enabled".
 

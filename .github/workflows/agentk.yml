@@ -1,0 +1,42 @@
+name: agentk
+# Every PR into master needs a code review from Agent-K before it can merge.
+# Agent-K posts its review as a comment-type review, never an approval and
+# never a status check, so this job turns "Agent-K has reviewed this PR" into
+# the required check `agentk-review`. It re-runs when a review is submitted.
+#
+# Agent-K reviews new PRs from org members automatically. For any other PR
+# (Dependabot's, for example) comment `/agentk review` to ask for one.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  agentk-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Agent-K has reviewed this PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          # yb-agentk-dev[bot], matched by its numeric id so a renamed or
+          # look-alike account cannot satisfy the check.
+          AGENTK_ID: "286461108"
+        run: |
+          n=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
+                --jq ".[] | select(.user.id == $AGENTK_ID) | .id" | wc -l)
+          if [ "$n" -eq 0 ]; then
+            echo "::error::No Agent-K review on this PR yet. Agent-K reviews new PRs automatically; otherwise comment '/agentk review'."
+            exit 1
+          fi
+          echo "Agent-K reviews on this PR: $n"

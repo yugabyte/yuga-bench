@@ -255,7 +255,8 @@ newest patched Go (`go-version: stable`); `go.mod`'s `go` line is only the minim
 | `actionlint` | workflow errors, and shellcheck on every `run:` block |
 | `package` | `goreleaser check` and a snapshot release (archives, deb, rpm), the container image build |
 | `e2e`, `consistency`, `hardened` | see below |
-| `ci-ok` | any job above that did not succeed; the one check branch protection needs to require |
+| `ci-ok` | any job above that did not succeed |
+| `agentk-review` ([agentk.yml](.github/workflows/agentk.yml)) | no automated code review has been posted on the PR yet; required to merge |
 
 Every tool here is open source: golangci-lint (GPL-3.0) with gosec (Apache-2.0) as the static
 analyser, govulncheck (BSD-3-Clause), OSV-Scanner (Apache-2.0), gitleaks (MIT), actionlint (MIT)
