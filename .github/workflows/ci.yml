@@ -322,8 +322,8 @@ jobs:
           name: hardened-${{ matrix.series }}-${{ github.run_attempt }}
           path: out/
 
-  # The one check branch protection requires: green only when every job
-  # above passed, so new jobs are covered without touching the settings.
+  # Required by the master ruleset (with agentk-review): green only when every
+  # job above passed, so new jobs are covered without touching the settings.
   ci-ok:
     if: always()
     needs: [test, lint, vuln, osv, secrets, actionlint, package, resolve, e2e, consistency, hardened]

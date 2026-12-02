@@ -79,9 +79,12 @@ Then:
 - CI runs on every pull request. The `ci-ok` check passes only when every other job does,
   including the scans for secrets (gitleaks) and vulnerable dependencies (govulncheck,
   OSV-Scanner). The full list is in [README.md](README.md#checks-on-every-pr).
-- Every pull request gets an automated code review, and the `agentk-review` check stays red
-  until that review is posted. Resolve every review thread, including the automated
-  reviewer's, before merging. Nobody can push to `master` directly.
+- Every pull request needs an automated code review of its latest commit: the `agentk-review`
+  check stays red until that review is posted. Pull requests opened by Yugabyte organization
+  members are reviewed automatically when opened. For any other pull request, and after new
+  commits are pushed, an organization member asks for a review with an `/agentk review`
+  comment. Resolve every review thread, including the automated reviewer's, before merging.
+  `ci-ok` and `agentk-review` are both required, and nobody can push to `master` directly.
 - Pull requests are squash-merged, so the title becomes the commit message on `master`. Write it
   in the imperative, for example "Check that log_connections is enabled".
 
