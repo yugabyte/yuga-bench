@@ -330,9 +330,9 @@ jobs:
   # without the scans or tests running. The same goes for files the jobs read,
   # such as the Makefile, .gitleaksignore and .golangci.yml. Before merging,
   # look at any change to those or to .github/workflows/; nothing enforces
-  # this, since master requires no approval. The repo's Actions setting "Require approval for all
-  # external contributors" also holds their workflow runs until a maintainer
-  # approves them, which is an earlier chance to check.
+  # this, since master requires no approval. The repo's Actions setting
+  # "Require approval for all external contributors" also holds their
+  # workflow runs until a maintainer approves them, an earlier chance to check.
   ci-ok:
     if: always()
     needs: [test, lint, vuln, osv, secrets, actionlint, package, resolve, e2e, consistency, hardened]
