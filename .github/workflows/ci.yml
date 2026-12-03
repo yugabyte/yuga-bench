@@ -328,8 +328,9 @@ jobs:
   # Like every pull_request check, this runs the PR's own copy of this file,
   # so a PR that trims `needs:` or edits the step below can turn ci-ok green
   # without the scans or tests running. Before merging, look at any change to
-  # .github/workflows/. Workflows on PRs from outside contributors only run
-  # once a maintainer approves them, which is the moment to check.
+  # .github/workflows/. The repo's Actions setting "Require approval for all
+  # external contributors" also holds their workflow runs until a maintainer
+  # approves them, which is an earlier chance to check.
   ci-ok:
     if: always()
     needs: [test, lint, vuln, osv, secrets, actionlint, package, resolve, e2e, consistency, hardened]

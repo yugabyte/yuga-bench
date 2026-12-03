@@ -84,7 +84,7 @@ jobs:
             if gh run rerun "$id" --repo "$REPO"; then
               echo "Re-ran run $id"
             else
-              echo "::warning::Could not re-run run $id (PRs from forks get a read-only token). A maintainer has to re-run it."
+              echo "::warning::Could not re-run run $id (PRs from forks get a read-only token). It stays red; the check is informational."
             fi
           done
           [ -n "$red" ] || echo "No earlier red runs for $HEAD_SHA"
