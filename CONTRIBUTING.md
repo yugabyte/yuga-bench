@@ -66,8 +66,11 @@ Then:
   recommendation number and title, and write the audit and remediation text in your own words.
 - **Keep secrets and internal details out.** No credentials, keys or tokens, including in test
   data. No customer data, internal hostnames, IP addresses or links to internal systems. CI scans
-  every commit with gitleaks. If it flags something that isn't a secret, mark the line with a
-  `gitleaks:allow` comment and say why.
+  every commit in the history with gitleaks, so a real secret must be removed from the commit
+  that added it (and rotated), not just deleted later. If gitleaks flags something that isn't a
+  secret, add a `gitleaks:allow` comment saying why in the commit that introduces the line
+  (amend or rebase). If that commit is already pushed, add the finding's fingerprint
+  (`commit:file:rule:line`, printed by `make secrets`) to `.gitleaksignore` instead.
 - **Use only open-source tools.** New CI steps, linters and dependencies must have an
   OSI-approved license.
 
