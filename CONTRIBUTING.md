@@ -84,14 +84,19 @@ Then:
 - CI runs on every pull request. The `ci-ok` check passes only when every other job does,
   including the scans for secrets (gitleaks) and vulnerable dependencies (govulncheck,
   OSV-Scanner). The full list is in [README.md](README.md#checks-on-every-pr).
-- Every pull request needs an automated code review of its latest commit: the `agentk-review`
-  check stays red until that review is posted. Pull requests opened by Yugabyte organization
-  members are reviewed automatically when opened. For any other pull request, and after new
-  commits are pushed, an organization member asks for a review with an `/agentk review`
-  comment. When the review is posted, the check re-runs its earlier red runs for that commit;
-  on a pull request from a fork it cannot, and a maintainer re-runs them. Resolve every review
-  thread, including the automated reviewer's, before merging.
-  `ci-ok` and `agentk-review` are both required, and nobody can push to `master` directly.
+- Pull requests opened by Yugabyte organization members get an automated code review when
+  they are opened. For any other pull request, and after new commits are pushed, an
+  organization member can ask for one with an `/agentk review` comment. The `agentk-review`
+  check shows whether the latest commit has been reviewed; it is not required to merge.
+- Resolve every review thread, including the automated reviewer's, before merging. `ci-ok` is
+  required, and nobody can push to `master` directly.
+- Checks run each pull request's own copy of the workflows and of every file the jobs read, so
+  a pull request can turn `ci-ok` green by changing what is checked rather than fixing the code.
+  This covers any file a CI job reads, for example `.github/workflows/`, the `Makefile`,
+  `.gitleaksignore`, `.golangci.yml`, `.goreleaser.yaml`, the `Dockerfile`, and the end-to-end
+  test code and expected results in `test/e2e/`. Nothing enforces a second look: `master`
+  requires no approval, so it is up to whoever merges to read such changes first. For a pull
+  request from a fork, approving its workflow runs is an earlier chance to check.
 - Pull requests are squash-merged, so the title becomes the commit message on `master`. Write it
   in the imperative, for example "Check that log_connections is enabled".
 

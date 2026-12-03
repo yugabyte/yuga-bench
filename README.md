@@ -256,7 +256,7 @@ newest patched Go (`go-version: stable`); `go.mod`'s `go` line is only the minim
 | `package` | `goreleaser check` and a snapshot release (archives, deb, rpm), the container image build |
 | `e2e`, `consistency`, `hardened` | see below |
 | `ci-ok` | any job above that did not succeed; required to merge |
-| `agentk-review` ([agentk.yml](.github/workflows/agentk.yml)) | no automated code review of the PR's latest commit yet; required to merge. After a push, comment `/agentk review` to ask for a new one. When the review arrives, the check re-runs its earlier red runs; on PRs from forks a maintainer re-runs them |
+| `agentk-review` ([agentk.yml](.github/workflows/agentk.yml)) | no automated code review of the PR's latest commit yet. Not required to merge. To ask for a review, comment `/agentk review` |
 
 Every tool here is open source: golangci-lint (GPL-3.0) with gosec (Apache-2.0) as the static
 analyser, govulncheck (BSD-3-Clause), OSV-Scanner (Apache-2.0), gitleaks (MIT), actionlint (MIT)
