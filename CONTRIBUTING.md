@@ -88,7 +88,9 @@ Then:
   check stays red until that review is posted. Pull requests opened by Yugabyte organization
   members are reviewed automatically when opened. For any other pull request, and after new
   commits are pushed, an organization member asks for a review with an `/agentk review`
-  comment. Resolve every review thread, including the automated reviewer's, before merging.
+  comment. When the review is posted, the check re-runs its earlier red runs for that commit;
+  on a pull request from a fork it cannot, and a maintainer re-runs them. Resolve every review
+  thread, including the automated reviewer's, before merging.
   `ci-ok` and `agentk-review` are both required, and nobody can push to `master` directly.
 - Pull requests are squash-merged, so the title becomes the commit message on `master`. Write it
   in the imperative, for example "Check that log_connections is enabled".

@@ -5,6 +5,12 @@ name: agentk
 # head commit" into the required check `agentk-review`. It re-runs when a
 # review is submitted.
 #
+# GitHub counts each event's latest run separately, so the run started by a
+# push stays red after the review arrives. When this job passes, it re-runs
+# every earlier failed or cancelled run for the same commit, which then pass
+# too. On PRs from forks the token cannot re-run workflows; a maintainer
+# re-runs the red `agentk-review` runs instead.
+#
 # Only a review of the current head counts: Agent-K does not review new
 # pushes on its own, so after pushing, comment `/agentk review` again.
 # Agent-K reviews new PRs from org members automatically when they are
@@ -25,10 +31,11 @@ on:
 
 permissions:
   pull-requests: read
+  # To re-run this workflow's earlier red runs for the same commit.
+  actions: write
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No concurrency group: a cancelled run counts as a failure and the job takes
+# seconds, so overlapping runs are harmless.
 
 jobs:
   agentk-review:
@@ -56,3 +63,32 @@ jobs:
             exit 1
           fi
           echo "Agent-K reviews of $HEAD_SHA: $n"
+
+      - name: Re-run earlier red runs for this commit
+        # The review exists, so a problem here must not turn this run red.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # Runs created before this one may still be running and may fail,
+          # having listed the reviews before Agent-K posted. Wait for them.
+          # Runs created after this one see the review and pass.
+          created=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .created_at)
+          runs="repos/$REPO/actions/workflows/agentk.yml/runs?head_sha=$HEAD_SHA&per_page=100"
+          for _ in $(seq 20); do
+            busy=$(gh api "$runs" --jq "[.workflow_runs[] | select(.id != $RUN_ID and .created_at < \"$created\" and .status != \"completed\")] | length")
+            [ "$busy" -eq 0 ] && break
+            sleep 5
+          done
+          red=$(gh api "$runs" --jq ".workflow_runs[] | select(.id != $RUN_ID and .status == \"completed\" and .conclusion != \"success\" and .conclusion != \"skipped\") | .id")
+          for id in $red; do
+            if gh run rerun "$id" --repo "$REPO"; then
+              echo "Re-ran run $id"
+            else
+              echo "::warning::Could not re-run run $id (PRs from forks get a read-only token). A maintainer has to re-run it."
+            fi
+          done
+          [ -n "$red" ] || echo "No earlier red runs for $HEAD_SHA"
