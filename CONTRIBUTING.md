@@ -68,9 +68,11 @@ Then:
   data. No customer data, internal hostnames, IP addresses or links to internal systems. CI scans
   every commit in the history with gitleaks, so a real secret must be removed from the commit
   that added it (and rotated), not just deleted later. If gitleaks flags something that isn't a
-  secret, add a `gitleaks:allow` comment saying why in the commit that introduces the line
-  (amend or rebase). If that commit is already pushed, add the finding's fingerprint
-  (`commit:file:rule:line`, printed by `make secrets`) to `.gitleaksignore` instead.
+  secret, put a `gitleaks:allow` comment saying why on that line; pull requests are
+  squash-merged, so the marker must be in the line's final version. If an earlier commit you
+  already pushed has the line without the marker, either rewrite your branch so the marker is
+  there from the start (amend or rebase, then force-push), or also add that commit's
+  fingerprint (`commit:file:rule:line`, printed by `make secrets`) to `.gitleaksignore`.
 - **Use only open-source tools.** New CI steps, linters and dependencies must have an
   OSI-approved license.
 

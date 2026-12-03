@@ -45,8 +45,12 @@ jobs:
           # look-alike account cannot satisfy the check.
           AGENTK_ID: "286461108"
         run: |
-          n=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
-                --jq ".[] | select(.user.id == $AGENTK_ID and .commit_id == \"$HEAD_SHA\") | .id" | wc -l)
+          if ! ids=$(gh api --paginate "repos/$REPO/pulls/$PR/reviews" \
+                --jq ".[] | select(.user.id == $AGENTK_ID and .commit_id == \"$HEAD_SHA\") | .id"); then
+            echo "::error::Could not list the PR's reviews from the GitHub API; re-run this job."
+            exit 1
+          fi
+          n=$(printf '%s' "$ids" | grep -c . || true)
           if [ "$n" -eq 0 ]; then
             echo "::error::No Agent-K review of the head commit ${HEAD_SHA:0:12} yet. New PRs are reviewed automatically; after a push, or for any other PR, comment '/agentk review'."
             exit 1
