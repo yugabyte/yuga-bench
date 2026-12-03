@@ -94,8 +94,9 @@ Then:
   a pull request can turn `ci-ok` green by changing what is checked rather than fixing the code.
   This covers any file a CI job reads, for example `.github/workflows/`, the `Makefile`,
   `.gitleaksignore`, `.golangci.yml`, `.goreleaser.yaml`, the `Dockerfile`, and the end-to-end
-  test code and expected results in `test/e2e/`. Maintainers read such changes before merging,
-  and before approving workflow runs on a pull request from a fork.
+  test code and expected results in `test/e2e/`. Nothing enforces a second look: `master`
+  requires no approval, so it is up to whoever merges to read such changes first. For a pull
+  request from a fork, approving its workflow runs is an earlier chance to check.
 - Pull requests are squash-merged, so the title becomes the commit message on `master`. Write it
   in the imperative, for example "Check that log_connections is enabled".
 

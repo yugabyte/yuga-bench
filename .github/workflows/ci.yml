@@ -329,7 +329,8 @@ jobs:
   # so a PR that trims `needs:` or edits the step below can turn ci-ok green
   # without the scans or tests running. The same goes for files the jobs read,
   # such as the Makefile, .gitleaksignore and .golangci.yml. Before merging,
-  # look at any change to those or to .github/workflows/. The repo's Actions setting "Require approval for all
+  # look at any change to those or to .github/workflows/; nothing enforces
+  # this, since master requires no approval. The repo's Actions setting "Require approval for all
   # external contributors" also holds their workflow runs until a maintainer
   # approves them, which is an earlier chance to check.
   ci-ok:
