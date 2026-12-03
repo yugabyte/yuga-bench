@@ -10,6 +10,13 @@ name: agentk
 # Agent-K reviews new PRs from org members automatically when they are
 # opened; for any other PR (Dependabot's, for example) comment
 # `/agentk review` to ask for one.
+#
+# Limitation: like every check on a pull_request event, this job runs the
+# PR's own copy of this file, so a PR that edits it can make the check pass
+# without a review. Before merging, look at any change to .github/workflows/.
+# Workflows on PRs from outside contributors only run once a maintainer
+# approves them, which is the moment to check. Closing this fully needs a
+# check posted by Agent-K itself or an org-level required workflow.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
