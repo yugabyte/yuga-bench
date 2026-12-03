@@ -44,8 +44,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <div class="tile"><small>Automated compliance</small><b>40.0%</b></div>
 <div class="tile"><small>Pass</small><b style="color:var(--pass)">15</b></div>
 <div class="tile"><small>Fail</small><b style="color:var(--fail)">28</b></div>
-<div class="tile"><small>Warn</small><b style="color:var(--warn)">6</b></div>
-<div class="tile"><small>Info</small><b style="color:var(--info)">5</b></div>
+<div class="tile"><small>Warn</small><b style="color:var(--warn)">5</b></div>
+<div class="tile"><small>Info</small><b style="color:var(--info)">6</b></div>
 <div class="tile"><small>Skip</small><b style="color:var(--skip)">0</b></div>
 </div>
 <div class="filters" id="filters">
@@ -65,7 +65,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <dt>Result</dt><dd>Verify the installed package was downloaded from software.yugabyte.com and its checksum matched the published .sha file.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/gy/dl3qqrf576b_rpv_kswn4jxm0000gn/T/TestWriteSampleReport1628415020/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/gy/dl3qqrf576b_rpv_kswn4jxm0000gn/T/TestWriteSampleReport1628415020/001/opt/yb/bin/yb-tserver</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /opt/yb/bin/yb-master</li><li>yb-tserver binary: /opt/yb/bin/yb-tserver</li></ul></dd>
 <dt>Audit</dt><dd>Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.</dd>
 <dt>Remediation</dt><dd>Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.</dd>
 
@@ -586,11 +586,11 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 <h2>4 User Access and Authorization</h2>
-<details class="row" data-state="warn">
-<summary><span class="state warn">WARN</span><span class="id">4.1</span><span>Ensure sudo is configured correctly</span>
+<details class="row" data-state="info">
+<summary><span class="state info">INFO</span><span class="id">4.1</span><span>Ensure sudo is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>could not read sudoers (run yuga-bench as root): open /var/folders/gy/dl3qqrf576b_rpv_kswn4jxm0000gn/T/TestWriteSampleReport1628415020/001/etc/sudoers: no such file or directory</dd>
+<dt>Result</dt><dd>sudo is not installed on this host; review how administrators reach the database OS account (su, SSH keys).</dd>
 
 
 
@@ -766,7 +766,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <summary><span class="state fail">FAIL</span><span class="id">5.7</span><span>Ensure the default password is changed for the yugabyte superuser</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql_enable_auth=false: YSQL accepts connections without any password (see 5.6); the yugabyte role&#39;s stored MD5 hash matches the default password; login as yugabyte with the default password succeeded over TCP</dd>
+<dt>Result</dt><dd>ysql_enable_auth=false: YSQL accepts connections without any password (see 5.6); the yugabyte role&#39;s stored password hash matches the default password; login as yugabyte with the default password succeeded over TCP</dd>
 
 
 
@@ -913,7 +913,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <dt>Result</dt><dd>yb-admin list_snapshot_schedules failed: command not found: yb-admin list_snapshot_schedules: </dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/gy/dl3qqrf576b_rpv_kswn4jxm0000gn/T/TestWriteSampleReport1628415020/001/opt/yb/bin/yb-admin</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /opt/yb/bin/yb-admin</li></ul></dd>
 <dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.</dd>
 <dt>Remediation</dt><dd>Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 

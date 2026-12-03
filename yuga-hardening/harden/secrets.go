@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-const passwordAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+const passwordAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789" // gitleaks:allow (a character set, not a secret)
 
 // NewPassword returns a random password of n characters from an alphabet that
 // needs no quoting in SQL, CQL or shell.
