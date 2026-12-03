@@ -90,6 +90,9 @@ Then:
   check shows whether the latest commit has been reviewed; it is not required to merge.
 - Resolve every review thread, including the automated reviewer's, before merging. `ci-ok` is
   required, and nobody can push to `master` directly.
+- Checks run each pull request's own copy of the workflows, so a change under
+  `.github/workflows/` can turn `ci-ok` green without running the jobs. Maintainers read any
+  such change before merging, and before approving workflow runs on a pull request from a fork.
 - Pull requests are squash-merged, so the title becomes the commit message on `master`. Write it
   in the imperative, for example "Check that log_connections is enabled".
 

@@ -15,6 +15,10 @@ name: agentk
 # push stays red after the review arrives. When this job passes, it re-runs
 # every earlier failed or cancelled run for the same commit, which then pass
 # too. On PRs from forks the token cannot re-run workflows, so those stay red.
+#
+# The job runs the PR's own copy of this file, so a PR that edits it can turn
+# the check green without a review. A green check is not proof of a review;
+# Agent-K's review on the PR is.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
