@@ -30,7 +30,7 @@ osv:
 	go run github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1 scan source --recursive .
 
 secrets:
-	go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --redact .
+	go run github.com/zricethezav/gitleaks/v8@v8.30.1 git --verbose --redact .
 
 tidy:
 	go mod tidy -diff
