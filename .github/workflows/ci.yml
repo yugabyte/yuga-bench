@@ -322,7 +322,7 @@ jobs:
           name: hardened-${{ matrix.series }}-${{ github.run_attempt }}
           path: out/
 
-  # Required by the master ruleset (with agentk-review): green only when every
+  # Required by the master ruleset: green only when every
   # job above passed, so new jobs are covered without touching the settings.
   ci-ok:
     if: always()

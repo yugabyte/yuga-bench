@@ -1,15 +1,9 @@
 name: agentk
-# Every PR into master needs a code review from Agent-K of the commit being
-# merged. Agent-K posts its review as a comment-type review, never an approval
-# and never a status check, so this job turns "Agent-K has reviewed the PR's
-# head commit" into the required check `agentk-review`. It re-runs when a
-# review is submitted.
-#
-# GitHub counts each event's latest run separately, so the run started by a
-# push stays red after the review arrives. When this job passes, it re-runs
-# every earlier failed or cancelled run for the same commit, which then pass
-# too. On PRs from forks the token cannot re-run workflows; a maintainer
-# re-runs the red `agentk-review` runs instead.
+# Shows whether Agent-K has reviewed the PR's head commit, as the check
+# `agentk-review`. Agent-K posts its review as a comment-type review, never an
+# approval and never a status check, so this job makes it visible in the PR's
+# checks. The check is informational: the master ruleset does not require it.
+# It re-runs when a review is submitted.
 #
 # Only a review of the current head counts: Agent-K does not review new
 # pushes on its own, so after pushing, comment `/agentk review` again.
@@ -17,12 +11,10 @@ name: agentk
 # opened; for any other PR (Dependabot's, for example) comment
 # `/agentk review` to ask for one.
 #
-# Limitation: like every check on a pull_request event, this job runs the
-# PR's own copy of this file, so a PR that edits it can make the check pass
-# without a review. Before merging, look at any change to .github/workflows/.
-# Workflows on PRs from outside contributors only run once a maintainer
-# approves them, which is the moment to check. Closing this fully needs a
-# check posted by Agent-K itself or an org-level required workflow.
+# GitHub shows each event's latest run separately, so the run started by a
+# push stays red after the review arrives. When this job passes, it re-runs
+# every earlier failed or cancelled run for the same commit, which then pass
+# too. On PRs from forks the token cannot re-run workflows, so those stay red.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
