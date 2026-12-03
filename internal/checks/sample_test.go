@@ -1,8 +1,11 @@
 package checks
 
 import (
+	"bytes"
 	"context"
 	"os"
+	"path/filepath"
+	"regexp"
 	"testing"
 	"time"
 
@@ -28,12 +31,14 @@ func TestWriteSampleReport(t *testing.T) {
 		Results: Run(context.Background(), env, b.Controls, Filter{Level: 2}),
 	}
 	rep.Tally()
-	f, err := os.Create("../../docs/sample-report.html")
-	if err != nil {
+	var buf bytes.Buffer
+	if err := report.HTML(&buf, rep); err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
-	if err := report.HTML(f, rep); err != nil {
+	// The scenario lives under t.TempDir(); strip that prefix so the published
+	// sample shows host paths (/opt/yb/...) rather than this machine's temp dir.
+	tmp := regexp.MustCompile(regexp.QuoteMeta(filepath.Dir(t.TempDir())) + `/[0-9]+`)
+	if err := os.WriteFile("../../docs/sample-report.html", tmp.ReplaceAll(buf.Bytes(), nil), 0o644); err != nil { //nolint:gosec // G306: a public doc
 		t.Fatal(err)
 	}
 }
