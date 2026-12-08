@@ -47,6 +47,8 @@ summary::-webkit-details-marker{display:none}.id{font-family:ui-monospace,Menlo,
 code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin:2px 0}
 .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px}
 .filters{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap}.filters label{cursor:pointer;user-select:none}
+.manual{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
+.manual.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
 .scroll{overflow-x:auto}
 .profiles{border-collapse:collapse;margin:16px 0;width:100%;max-width:720px;font-variant-numeric:tabular-nums}
 .profiles caption{text-align:left;color:var(--muted);font-size:12px;padding-bottom:4px}
@@ -68,13 +70,18 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </div>
 {{if .Metadata.Warnings}}<div class="warnings">{{range .Metadata.Warnings}}<div>{{.}}</div>{{end}}</div>{{end}}
 <div class="tiles">
-<div class="tile"><small>Automated compliance</small><b>{{printf "%.1f" .Totals.Score}}%</b></div>
+<div class="tile"><small>Automated compliance</small><b>{{printf "%.1f" .Totals.Score}}%</b><small>{{.Totals.Automated.Pass}} of {{.Totals.Automated.Assessed}} automated controls</small></div>
 <div class="tile"><small>Pass</small><b style="color:var(--pass)">{{.Totals.Pass}}</b></div>
 <div class="tile"><small>Fail</small><b style="color:var(--fail)">{{.Totals.Fail}}</b></div>
 <div class="tile"><small>Warn</small><b style="color:var(--warn)">{{.Totals.Warn}}</b></div>
 <div class="tile"><small>Info</small><b style="color:var(--info)">{{.Totals.Info}}</b></div>
 <div class="tile"><small>Skip</small><b style="color:var(--skip)">{{.Totals.Skip}}</b></div>
 </div>
+{{if .Totals.Manual.Checks}}<div class="manual{{if .Totals.Manual.Fail}} bad{{end}}">
+<b>Manual controls are not in the score.</b>
+{{.Totals.Manual.Pass}} pass, <span{{if .Totals.Manual.Fail}} style="color:var(--fail);font-weight:600"{{end}}>{{.Totals.Manual.Fail}} fail</span>, {{.Totals.Manual.Review}} to review.
+{{if .Totals.Manual.Fail}}<div>Failing: {{range .Results}}{{if and (eq .Type "manual") (eq .State "FAIL")}}<span class="tag" title="{{.Text}}">{{.ID}}</span> {{end}}{{end}}</div>{{end}}
+</div>{{end}}
 {{if gt (len .Totals.Profiles) 1}}
 <div class="scroll"><table class="profiles">
 <caption>By CIS profile</caption>

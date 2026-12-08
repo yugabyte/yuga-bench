@@ -26,6 +26,8 @@ summary::-webkit-details-marker{display:none}.id{font-family:ui-monospace,Menlo,
 code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin:2px 0}
 .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px}
 .filters{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap}.filters label{cursor:pointer;user-select:none}
+.manual{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
+.manual.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
 .scroll{overflow-x:auto}
 .profiles{border-collapse:collapse;margin:16px 0;width:100%;max-width:720px;font-variant-numeric:tabular-nums}
 .profiles caption{text-align:left;color:var(--muted);font-size:12px;padding-bottom:4px}
@@ -47,12 +49,17 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </div>
 
 <div class="tiles">
-<div class="tile"><small>Automated compliance</small><b>40.0%</b></div>
+<div class="tile"><small>Automated compliance</small><b>40.0%</b><small>12 of 30 automated controls</small></div>
 <div class="tile"><small>Pass</small><b style="color:var(--pass)">15</b></div>
 <div class="tile"><small>Fail</small><b style="color:var(--fail)">28</b></div>
 <div class="tile"><small>Warn</small><b style="color:var(--warn)">5</b></div>
 <div class="tile"><small>Info</small><b style="color:var(--info)">6</b></div>
 <div class="tile"><small>Skip</small><b style="color:var(--skip)">0</b></div>
+</div>
+<div class="manual bad">
+<b>Manual controls are not in the score.</b>
+3 pass, <span style="color:var(--fail);font-weight:600">10 fail</span>, 11 to review.
+<div>Failing: <span class="tag" title="Ensure a separate user and group exist for YugabyteDB">1.4</span> <span class="tag" title="Ensure the file permissions mask is correct">2.1</span> <span class="tag" title="Ensure that auditing is enabled for YCQL">3.3</span> <span class="tag" title="Ensure excessive DML privileges are revoked">4.4</span> <span class="tag" title="Ensure that the default password changed for the cassandra role">5.2</span> <span class="tag" title="Ensure the cassandra and superuser roles are separate">5.3</span> <span class="tag" title="Ensure the default password is changed for the yugabyte superuser">5.7</span> <span class="tag" title="Ensure HBA configuration prohibits weak authentication methods">5.8</span> <span class="tag" title="Ensure login via &#34;host&#34; TCP/IP Socket is configured correctly">6.2</span> <span class="tag" title="Ensure security-relevant runtime GFlags are configured correctly">7.1</span> </div>
 </div>
 
 <div class="scroll"><table class="profiles">
@@ -81,7 +88,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <dt>Result</dt><dd>Verify the installed package was downloaded from software.yugabyte.com and its checksum matched the published .sha file.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport1759447388/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport1759447388/001/opt/yb/bin/yb-tserver</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport4076980864/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport4076980864/001/opt/yb/bin/yb-tserver</li></ul></dd>
 <dt>Audit</dt><dd>Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.</dd>
 <dt>Remediation</dt><dd>Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.</dd>
 
@@ -929,7 +936,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <dt>Result</dt><dd>yb-admin list_snapshot_schedules failed: command not found: yb-admin list_snapshot_schedules: </dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport1759447388/001/opt/yb/bin/yb-admin</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport4076980864/001/opt/yb/bin/yb-admin</li></ul></dd>
 <dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.</dd>
 <dt>Remediation</dt><dd>Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 

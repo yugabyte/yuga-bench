@@ -39,9 +39,46 @@ type Totals struct {
 	// Score is the percentage of scored (automated) controls that passed,
 	// excluding skipped ones.
 	Score float64 `json:"score"`
+	// Automated and Manual split the counts by control type. Only automated
+	// controls count towards Score, so a manual FAIL (a default password that
+	// still works, say) is visible here and not in the score.
+	Automated TypeTotals `json:"automated"`
+	Manual    TypeTotals `json:"manual"`
 	// Profiles breaks the totals down by CIS profile, so one Level 2 run
 	// also gives the Level 1 result.
 	Profiles []ProfileTotals `json:"profiles,omitempty"`
+}
+
+// TypeTotals counts the results of one control type (automated or manual).
+type TypeTotals struct {
+	Checks int `json:"checks"`
+	Pass   int `json:"pass"`
+	Fail   int `json:"fail"`
+	Warn   int `json:"warn"`
+	Info   int `json:"info"`
+	Skip   int `json:"skip"`
+}
+
+// Review is the number of controls a person still has to judge: WARN and INFO.
+func (t TypeTotals) Review() int { return t.Warn + t.Info }
+
+// Assessed is the number of controls that were not skipped.
+func (t TypeTotals) Assessed() int { return t.Checks - t.Skip }
+
+func (t *TypeTotals) add(s State) {
+	t.Checks++
+	switch s {
+	case Pass:
+		t.Pass++
+	case Fail:
+		t.Fail++
+	case Warn:
+		t.Warn++
+	case Info:
+		t.Info++
+	case Skip:
+		t.Skip++
+	}
 }
 
 // ProfileTotals counts the results that belong to one CIS profile. Profiles
@@ -90,6 +127,13 @@ func (r *Report) Tally() {
 	}
 	all := tally(r.Results, maxLevel)
 	t := Totals{Pass: all.Pass, Fail: all.Fail, Warn: all.Warn, Info: all.Info, Skip: all.Skip, Score: all.Score}
+	for _, res := range r.Results {
+		if res.Type == Manual {
+			t.Manual.add(res.State)
+		} else {
+			t.Automated.add(res.State)
+		}
+	}
 	for level := 1; level <= maxLevel; level++ {
 		t.Profiles = append(t.Profiles, tally(r.Results, level))
 	}

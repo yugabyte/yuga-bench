@@ -126,3 +126,58 @@ func TestCSVAndJUnitStillRender(t *testing.T) {
 		t.Error("unknown format accepted")
 	}
 }
+
+// The score counts automated controls only, so the reports must show the
+// manual results beside it: sample(2) has a manual FAIL (5.2) the score hides.
+func TestManualResultsShownBesideScore(t *testing.T) {
+	r := sample(2)
+	wantAuto := bench.TypeTotals{Checks: 3, Pass: 2, Fail: 1}
+	wantManual := bench.TypeTotals{Checks: 2, Fail: 1, Info: 1}
+	if r.Totals.Automated != wantAuto || r.Totals.Manual != wantManual {
+		t.Fatalf("automated = %+v, manual = %+v", r.Totals.Automated, r.Totals.Manual)
+	}
+
+	text := render(t, "text", r)
+	for _, want := range []string{
+		"  Automated controls: 2 of 3 PASS (1 FAIL, 0 WARN)\n",
+		"  Manual controls, not in the score: 0 PASS, 1 FAIL, 1 to review\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text output missing %q\n%s", want, text)
+		}
+	}
+
+	html := render(t, "html", r)
+	for _, want := range []string{
+		"<small>2 of 3 automated controls</small>",
+		`<div class="manual bad">`,
+		`<span class="tag" title="five">5.2</span>`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html output missing %q", want)
+		}
+	}
+	// 1.2 fails too, but it is automated and already in the score.
+	if strings.Contains(html, `title="two">1.2</span>`) {
+		t.Error("an automated FAIL is listed among the manual failures")
+	}
+}
+
+// Skipped controls are left out of the score, so "N of M" must leave them out too.
+func TestSkippedControlsNotCountedAsAssessed(t *testing.T) {
+	r := &bench.Report{Results: []bench.Result{
+		{ID: "1.1", Type: bench.Automated, Level: 1, Scored: true, State: bench.Pass},
+		{ID: "1.2", Type: bench.Automated, Level: 1, Scored: true, State: bench.Skip},
+	}}
+	r.Tally()
+	if r.Totals.Score != 100 || r.Totals.Automated.Assessed() != 1 {
+		t.Fatalf("score = %v, assessed = %d", r.Totals.Score, r.Totals.Automated.Assessed())
+	}
+	if out := render(t, "text", r); !strings.Contains(out, "Automated controls: 1 of 1 PASS") {
+		t.Errorf("text output counts a skipped control\n%s", out)
+	}
+	// No manual controls ran, so the HTML report has no manual note.
+	if out := render(t, "html", r); strings.Contains(out, `<div class="manual`) {
+		t.Error("html output has a manual note without manual controls")
+	}
+}

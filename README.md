@@ -72,6 +72,17 @@ failed logins would trigger alerts or lockouts.
 | `SKIP` | Not applicable to this deployment (e.g. YCQL checks when YCQL is disabled with `--start_cql_proxy=false`). |
 
 The *automated compliance* score is the share of CIS "Automated" controls that `PASS`.
+Manual controls are not in the score, even when they `FAIL` (a default password that still
+works is a manual control). The summary therefore shows them next to it, and the HTML report
+lists the manual controls that fail:
+
+```text
+Automated (scored) compliance: 60.0%
+  Automated controls: 18 of 30 PASS (12 FAIL, 0 WARN)
+  Manual controls, not in the score: 5 PASS, 11 FAIL, 8 to review
+```
+
+JSON has the same counts as `totals.automated` and `totals.manual`.
 
 A Level 2 run (the default) also reports the Level 1 profile on its own, so one report answers
 both. Profiles are cumulative, as in the benchmark: Level 2 includes every Level 1 control.

@@ -110,6 +110,9 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 		fmt.Fprintf(w, "\n== Summary ==\n")
 		fmt.Fprintf(w, "%d checks PASS\n%d checks FAIL\n%d checks WARN\n%d checks INFO\n%d checks SKIP\n", t.Pass, t.Fail, t.Warn, t.Info, t.Skip)
 		fmt.Fprintf(w, "Automated (scored) compliance: %.1f%%\n", t.Score)
+		a, m := t.Automated, t.Manual
+		fmt.Fprintf(w, "  Automated controls: %d of %d PASS (%d FAIL, %d WARN)\n", a.Pass, a.Assessed(), a.Fail, a.Review())
+		fmt.Fprintf(w, "  Manual controls, not in the score: %d PASS, %d FAIL, %d to review\n", m.Pass, m.Fail, m.Review())
 		if len(t.Profiles) > 1 {
 			fmt.Fprintf(w, "\n== By CIS profile ==\n")
 			for _, p := range t.Profiles {
