@@ -16,8 +16,10 @@ type Result struct {
 	Level     int       `json:"level"`
 	// Scored is true for CIS "Automated" controls, which count towards the
 	// compliance score.
-	Scored      bool     `json:"scored"`
-	State       State    `json:"state"`
+	Scored bool  `json:"scored"`
+	State  State `json:"state"`
+	// Previous is the state in the --baseline report, when it differs.
+	Previous    State    `json:"previous,omitempty"`
 	Reason      string   `json:"reason"`
 	Expected    string   `json:"expected,omitempty"`
 	Actual      string   `json:"actual,omitempty"`
@@ -144,6 +146,8 @@ type Report struct {
 	Metadata Metadata `json:"metadata"`
 	Totals   Totals   `json:"totals"`
 	Results  []Result `json:"results"`
+	// Comparison is set when the scan ran with --baseline.
+	Comparison *Comparison `json:"comparison,omitempty"`
 }
 
 // Tally computes totals for the report, overall and per CIS profile.

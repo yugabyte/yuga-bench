@@ -39,12 +39,13 @@ func HTML(w io.Writer, r *bench.Report) error {
 }
 
 var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
-	"lower":    func(s bench.State) string { return strings.ToLower(string(s)) },
-	"join":     strings.Join,
-	"trim":     strings.TrimSpace,
-	"profile":  ProfileName,
-	"policy":   PolicySummary,
-	"sections": sectionCounts,
+	"lower":      func(s bench.State) string { return strings.ToLower(string(s)) },
+	"join":       strings.Join,
+	"trim":       strings.TrimSpace,
+	"profile":    ProfileName,
+	"policy":     PolicySummary,
+	"transition": Transition,
+	"sections":   sectionCounts,
 }).Parse(`<!doctype html>
 <html lang="en">
 <head>
@@ -76,6 +77,10 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 .manual{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
 .manual.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
 summary{flex-wrap:wrap}summary span{min-width:0;overflow-wrap:anywhere}
+.cmp{background:var(--card);border-left:3px solid var(--pass);padding:8px 12px;margin:12px 0}
+.cmp.bad{border-left-color:var(--fail)}.cmp .base{color:var(--muted);font-size:12.5px;margin-top:4px}
+.cmp table{margin:8px 0 2px;max-width:none}.k-regressed{color:var(--fail)}.k-improved{color:var(--pass)}
+.tag.was{border-color:var(--muted)}
 .meta span.wrap{white-space:normal;word-break:break-word}
 .profiles.overrides th,.profiles.overrides td{text-align:left;font-weight:400;word-break:break-word}
 .scroll{overflow-x:auto}
@@ -137,6 +142,19 @@ a{color:inherit;text-decoration:none}
 {{.Totals.Manual.Pass}} pass, <span{{if .Totals.Manual.Fail}} style="color:var(--fail);font-weight:600"{{end}}>{{.Totals.Manual.Fail}} fail</span>, {{.Totals.Manual.Review}} to review.
 {{if .Totals.Manual.Fail}}<div>Failing: {{range .Results}}{{if and (eq .Type "manual") (eq .State "FAIL")}}<span class="tag" title="{{.Text}}">{{.ID}}</span> {{end}}{{end}}</div>{{end}}
 </div>{{end}}
+{{with .Comparison}}<div class="cmp{{if .Regressed}} bad{{end}}">
+<b>Since {{.Baseline.StartedAt.UTC.Format "2006-01-02 15:04 MST"}}:</b>
+<span{{if .Regressed}} style="color:var(--fail);font-weight:600"{{end}}>{{.Regressed}} regressed</span>,
+<span{{if .Improved}} style="color:var(--pass);font-weight:600"{{end}}>{{.Improved}} improved</span>, {{.Unchanged}} unchanged.
+<div class="base">Baseline <code>{{.Baseline.File}}</code>: {{.Baseline.Totals.Pass}} pass, {{.Baseline.Totals.Fail}} fail, automated compliance {{printf "%.1f" .Baseline.Totals.Score}}%</div>
+{{range .Warnings}}<div class="base">Note: {{.}}</div>{{end}}
+{{if .Changes}}<div class="scroll"><table class="profiles overrides">
+<thead><tr><th scope="col">Change</th><th scope="col">Control</th><th scope="col">Was → now</th><th scope="col">Title</th></tr></thead>
+<tbody>
+{{range .Changes}}<tr><td class="k-{{.Kind}}">{{.Kind}}</td><th scope="row"><code>{{.ID}}</code></th><td><code>{{transition .}}</code></td><td>{{.Text}}</td></tr>
+{{end}}</tbody>
+</table></div>{{end}}
+</div>{{end}}
 {{if gt (len .Totals.Profiles) 1}}
 <div class="scroll"><table class="profiles">
 <caption>By CIS profile</caption>
@@ -152,7 +170,8 @@ a{color:inherit;text-decoration:none}
 <label><input type="checkbox" value="warn" checked> WARN</label>
 <label><input type="checkbox" value="info" checked> INFO</label>
 <label><input type="checkbox" value="skip" checked> SKIP</label>
-</div>
+{{if .Comparison}}<label><input type="checkbox" id="chg"> Changed since baseline only</label>
+{{end}}</div>
 <div class="tools">
 <input type="search" id="q" placeholder="Search controls, e.g. 5.7 or password" aria-label="Search controls">
 <button type="button" id="expand">Expand all</button>
@@ -164,9 +183,9 @@ a{color:inherit;text-decoration:none}
 {{$group := ""}}
 {{range .Results}}
 {{if ne .Group $group}}{{$group = .Group}}<h2 data-group="{{.Group}}">{{.Group}} {{.GroupText}}<small>{{index $sections .Group}}</small></h2>{{end}}
-<details class="row" data-state="{{lower .State}}" data-group="{{.Group}}">
+<details class="row" data-state="{{lower .State}}" data-group="{{.Group}}"{{if .Previous}} data-changed="1"{{end}}>
 <summary><span class="state {{lower .State}}">{{.State}}</span><span class="id">{{.ID}}</span><span>{{.Text}}</span>
-<span class="tag">L{{.Level}}</span>{{if eq .Type "manual"}}<span class="tag">Manual</span>{{end}}</summary>
+<span class="tag">L{{.Level}}</span>{{if eq .Type "manual"}}<span class="tag">Manual</span>{{end}}{{if .Previous}}<span class="tag was">was {{.Previous}}</span>{{end}}</summary>
 <div class="body"><dl>
 <dt>Result</dt><dd>{{.Reason}}</dd>
 {{if .Expected}}<dt>Expected</dt><dd><code>{{.Expected}}</code></dd>{{end}}
@@ -185,10 +204,11 @@ a{color:inherit;text-decoration:none}
   var rows=[].slice.call(document.querySelectorAll('.row'));
   var q=document.getElementById('q'),count=document.getElementById('count');
   function apply(){
-    var on={};document.querySelectorAll('#filters input').forEach(function(i){on[i.value]=i.checked});
+    var on={};document.querySelectorAll('#filters input[value]').forEach(function(i){on[i.value]=i.checked});
+    var chg=document.getElementById('chg'),only=chg&&chg.checked;
     var term=q.value.trim().toLowerCase(),shown=0,groups={};
     rows.forEach(function(r){
-      var ok=on[r.dataset.state]&&(!term||r.textContent.toLowerCase().indexOf(term)>=0);
+      var ok=on[r.dataset.state]&&(!only||r.dataset.changed)&&(!term||r.textContent.toLowerCase().indexOf(term)>=0);
       r.style.display=ok?'':'none';
       if(ok){shown++;groups[r.dataset.group]=1}
     });

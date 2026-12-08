@@ -50,8 +50,10 @@ type options struct {
 	noRem   bool
 	noTot   bool
 
-	exitCode   int
-	failOnWarn bool
+	exitCode         int
+	failOnWarn       bool
+	baseline         string
+	failOnRegression bool
 
 	hostRoot    string
 	masterURL   string
@@ -130,6 +132,8 @@ func addRunFlags(c *cobra.Command, o *options) {
 	f.BoolVar(&o.noTot, "nototals", false, "omit totals from text output")
 	f.IntVar(&o.exitCode, "exit-code", 0, "exit with this code when any check FAILs")
 	f.BoolVar(&o.failOnWarn, "fail-on-warn", false, "treat WARN as FAIL for --exit-code")
+	f.StringVar(&o.baseline, "baseline", "", "JSON report of an earlier scan; the report shows what changed since")
+	f.BoolVar(&o.failOnRegression, "fail-on-regression", false, "exit non-zero when a check is worse than in --baseline (--exit-code, or 1)")
 
 	f.StringVar(&o.hostRoot, "host-root", "/", "host filesystem root (use /host when running in a container)")
 	f.StringVar(&o.masterURL, "master-url", "", "master web UI base URL (default: derived from flags)")
@@ -171,6 +175,17 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 	start := time.Now()
 	if o.level != 1 && o.level != 2 {
 		return fmt.Errorf("--level must be 1 or 2")
+	}
+	if o.failOnRegression && o.baseline == "" {
+		return errors.New("--fail-on-regression needs --baseline")
+	}
+	// Read the baseline before scanning: a bad file should fail at once.
+	var base *bench.Report
+	if o.baseline != "" {
+		var err error
+		if base, err = bench.LoadBaseline(o.baseline); err != nil {
+			return fmt.Errorf("--baseline: %w", err)
+		}
 	}
 	src, conf, err := loadConfig(o.configDir)
 	if err != nil {
@@ -282,6 +297,9 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 		Results: results,
 	}
 	rep.Tally()
+	if base != nil {
+		rep.Compare(base, o.baseline)
+	}
 
 	w := stdout
 	color := !o.noColor && o.output == "" && isTerminal(stdout)
@@ -303,6 +321,16 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 	if o.output != "" {
 		fmt.Fprintf(stderr, "Report written to %s (PASS %d, FAIL %d, WARN %d, INFO %d, SKIP %d)\n",
 			o.output, rep.Totals.Pass, rep.Totals.Fail, rep.Totals.Warn, rep.Totals.Info, rep.Totals.Skip)
+		if c := rep.Comparison; c != nil {
+			fmt.Fprintf(stderr, "Since the baseline: %d regressed, %d improved\n", c.Regressed, c.Improved)
+		}
+	}
+	if o.failOnRegression && rep.Comparison.Regressed > 0 {
+		code := o.exitCode
+		if code == 0 {
+			code = 1
+		}
+		return ExitError{Code: code}
 	}
 	if o.exitCode != 0 && (rep.Totals.Fail > 0 || (o.failOnWarn && rep.Totals.Warn > 0)) {
 		return ExitError{Code: o.exitCode}

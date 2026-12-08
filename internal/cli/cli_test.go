@@ -188,6 +188,82 @@ func TestPolicyRecordedInReport(t *testing.T) {
 	}
 }
 
+func TestBaseline(t *testing.T) {
+	root := fixtureRoot(t)
+	srv := webUI(t)
+	dir := t.TempDir()
+	base := []string{"--host-root", root, "--tserver-url", srv.URL, "--master-url", srv.URL,
+		"--skip-ysql", "--skip-ycql", "--no-probes", "--timeout", "2s"}
+	first := filepath.Join(dir, "first.json")
+	if out, err := run(t, append(base, "--format", "json", "--output", first)...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+
+	// The same node again: nothing changed, so --fail-on-regression passes.
+	out, err := run(t, append(base, "--no-color", "--baseline", first, "--fail-on-regression")...)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "0 regressed, 0 improved, 54 unchanged") {
+		t.Errorf("text output missing the comparison\n%s", out)
+	}
+
+	// Make the baseline better than the node is: 5.6 passes in the fixture, so
+	// a baseline where every control passed has the failing ones regressed.
+	var rep bench.Report
+	data, err := os.ReadFile(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &rep); err != nil {
+		t.Fatal(err)
+	}
+	fails := 0
+	for i := range rep.Results {
+		if rep.Results[i].State == bench.Fail {
+			fails++
+			rep.Results[i].State = bench.Pass
+		}
+	}
+	if fails == 0 {
+		t.Fatal("fixture has no failing checks")
+	}
+	better := filepath.Join(dir, "better.json")
+	data, _ = json.Marshal(rep)
+	if err := os.WriteFile(better, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := filepath.Join(dir, "second.json")
+	args := append(base, "--format", "json", "--output", second, "--baseline", better)
+	if out, err := run(t, args...); err != nil {
+		t.Fatalf("without --fail-on-regression a regression must not fail the run: %v\n%s", err, out)
+	}
+	var got bench.Report
+	data, _ = os.ReadFile(second)
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Comparison == nil || got.Comparison.Regressed != fails || got.Comparison.Baseline.File != better {
+		t.Fatalf("comparison = %+v, want %d regressed", got.Comparison, fails)
+	}
+
+	var ee ExitError
+	if _, err := run(t, append(args, "--fail-on-regression")...); !errors.As(err, &ee) || ee.Code != 1 {
+		t.Errorf("--fail-on-regression: want exit code 1, got %v", err)
+	}
+	if _, err := run(t, append(args, "--fail-on-regression", "--exit-code", "4")...); !errors.As(err, &ee) || ee.Code != 4 {
+		t.Errorf("--fail-on-regression --exit-code 4: want exit code 4, got %v", err)
+	}
+
+	// Bad input is refused before the scan.
+	if _, err := run(t, append(base, "--fail-on-regression")...); err == nil || !strings.Contains(err.Error(), "needs --baseline") {
+		t.Errorf("--fail-on-regression alone: got %v", err)
+	}
+	if _, err := run(t, append(base, "--baseline", filepath.Join(dir, "missing.json"))...); err == nil || !strings.Contains(err.Error(), "--baseline") {
+		t.Errorf("missing baseline: got %v", err)
+	}
+}
+
 func TestNoProcesses(t *testing.T) {
 	root := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(root, "proc"), 0o755)

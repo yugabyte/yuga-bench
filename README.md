@@ -108,6 +108,8 @@ The text and HTML reports show this breakdown; JSON has it as `totals.profiles`.
 --skip-manual             only scored (automated) controls
 --format text|json|junit|csv|html   --output FILE         -v (show evidence)
 --exit-code 2             exit 2 if any check FAILs       --fail-on-warn
+--baseline FILE           show what changed since an earlier JSON report
+--fail-on-regression      exit non-zero if a check is worse than in --baseline
 --policy FILE             organisation policy overrides (see below)
 --config-dir DIR          use edited benchmark definitions without rebuilding
 --host-root /host         read a host filesystem mounted into a container
@@ -117,6 +119,37 @@ The text and HTML reports show this breakdown; JSON has it as `totals.profiles`.
 
 Subcommands: `yuga-bench list` (all checks and how each is audited),
 `yuga-bench policy` (default policy), `yuga-bench version`.
+
+## Comparing with an earlier run
+
+Keep the JSON report of a scan and pass it to the next one as `--baseline`. The report then
+shows which controls got worse and which got better:
+
+```bash
+sudo -E yuga-bench --format json --output /var/lib/yuga-bench/last.json   # first scan
+sudo -E yuga-bench --baseline /var/lib/yuga-bench/last.json               # later scans
+```
+
+```text
+== Changes since 2026-12-03 13:26 UTC ==
+Baseline: /var/lib/yuga-bench/last.json (PASS 23, FAIL 23, WARN 1, INFO 7, SKIP 0; automated compliance 60.0%)
+1 regressed, 2 improved, 51 unchanged
+  regressed 5.6     PASS -> FAIL Ensure ysql_enable_auth is set to true
+  improved  3.1.17  FAIL -> PASS Ensure 'log_connections' is enabled
+  improved  3.1.18  FAIL -> PASS Ensure 'log_disconnections' is enabled
+```
+
+- States are ordered `PASS`, `INFO`, `WARN`, `FAIL`. A control that moves towards `FAIL` has
+  *regressed*, one that moves towards `PASS` has *improved*. A change to or from `SKIP` is
+  listed as *changed*; controls only one of the two scans ran are *new* or *removed*.
+- The HTML report marks each changed control ("was FAIL") and can show only those. JSON has
+  the comparison as `comparison`, and `previous` on each changed result.
+- `--fail-on-regression` exits non-zero when any control regressed (with the `--exit-code`
+  value, or 1). Use it without `--exit-code` to gate on "no worse than last time" on a node
+  that does not pass everything yet.
+- A change only says something about the node when both scans judged the same node by the
+  same rules. The report warns when the baseline is from another node, benchmark, profile
+  level or [policy](#organisation-policy).
 
 ## Organisation policy
 

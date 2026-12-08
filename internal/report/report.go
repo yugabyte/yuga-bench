@@ -93,6 +93,19 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 			}
 		}
 	}
+	if c := r.Comparison; c != nil {
+		b := c.Baseline
+		fmt.Fprintf(w, "\n== Changes since %s ==\n", b.StartedAt.UTC().Format("2006-01-02 15:04 MST"))
+		fmt.Fprintf(w, "Baseline: %s (PASS %d, FAIL %d, WARN %d, INFO %d, SKIP %d; automated compliance %.1f%%)\n",
+			b.File, b.Totals.Pass, b.Totals.Fail, b.Totals.Warn, b.Totals.Info, b.Totals.Skip, b.Totals.Score)
+		for _, wmsg := range c.Warnings {
+			fmt.Fprintf(w, "%s %s\n", tag(bench.Warn, o.Color), wmsg)
+		}
+		fmt.Fprintf(w, "%d regressed, %d improved, %d unchanged\n", c.Regressed, c.Improved, c.Unchanged)
+		for _, ch := range c.Changes {
+			fmt.Fprintf(w, "  %-9s %-7s %s %s\n", ch.Kind, ch.ID, Transition(ch), ch.Text)
+		}
+	}
 	if !o.NoRemediations {
 		var rem []bench.Result
 		for _, res := range r.Results {
@@ -128,6 +141,17 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 		}
 	}
 	return nil
+}
+
+// Transition renders a change as "FAIL -> PASS".
+func Transition(c bench.Change) string {
+	switch c.Kind {
+	case bench.Added:
+		return "(new) -> " + string(c.Now)
+	case bench.Removed:
+		return string(c.Was) + " -> (not run)"
+	}
+	return string(c.Was) + " -> " + string(c.Now)
 }
 
 // PolicySummary describes the policy of a scan on one line.

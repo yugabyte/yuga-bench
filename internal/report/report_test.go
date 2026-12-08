@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yugabyte/yuga-bench/internal/bench"
 )
@@ -279,6 +280,72 @@ func TestPolicySummary(t *testing.T) {
 	} {
 		if got := PolicySummary(&c.p); got != c.want {
 			t.Errorf("PolicySummary(%+v) = %q, want %q", c.p, got, c.want)
+		}
+	}
+}
+
+func TestComparisonShownInReports(t *testing.T) {
+	// No --baseline: the reports say nothing about changes.
+	plain := sample(2)
+	if out := render(t, "text", plain); strings.Contains(out, "Changes since") {
+		t.Errorf("text output has a comparison without a baseline\n%s", out)
+	}
+	if out := render(t, "html", plain); strings.Contains(out, `<div class="cmp`) || strings.Contains(out, `id="chg"`) {
+		t.Error("html output has a comparison without a baseline")
+	}
+
+	// The baseline had 1.1 failing and 1.2 passing: one fixed, one regressed.
+	base, cur := sample(2), sample(2)
+	base.Results[0].State, base.Results[1].State = bench.Fail, bench.Pass
+	base.Tally()
+	base.Metadata.StartedAt = time.Date(2026, 12, 3, 13, 26, 0, 0, time.UTC)
+	base.Metadata.Policy = &bench.PolicyInfo{Source: "p.yaml", Overrides: []bench.PolicyOverride{{Key: "k", Default: "a", Value: "b"}}}
+	cur.Metadata.Policy = &bench.PolicyInfo{Source: bench.DefaultPolicySource}
+	cur.Compare(base, "reports/2026-12-03.json")
+
+	text := render(t, "text", cur)
+	for _, want := range []string{
+		"== Changes since 2026-12-03 13:26 UTC ==\n",
+		"Baseline: reports/2026-12-03.json (PASS 2, FAIL 2, WARN 0, INFO 1, SKIP 0; automated compliance 66.7%)\n",
+		"[WARN] the baseline used a different policy",
+		"1 regressed, 1 improved, 3 unchanged\n",
+		"  regressed 1.2     PASS -> FAIL two\n",
+		"  improved  1.1     FAIL -> PASS one\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text output missing %q\n%s", want, text)
+		}
+	}
+	if strings.Index(text, "regressed 1.2") > strings.Index(text, "improved  1.1") {
+		t.Error("regressions are not listed first")
+	}
+
+	html := render(t, "html", cur)
+	for _, want := range []string{
+		`<div class="cmp bad">`,
+		"<b>Since 2026-12-03 13:26 UTC:</b>",
+		`<td class="k-regressed">regressed</td><th scope="row"><code>1.2</code></th><td><code>PASS -&gt; FAIL</code></td><td>two</td>`,
+		`data-state="fail" data-group="1" data-changed="1">`,
+		`<span class="tag was">was PASS</span>`,
+		`<input type="checkbox" id="chg"> Changed since baseline only`,
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html output missing %q", want)
+		}
+	}
+	if n := strings.Count(html, `data-changed="1"`); n != 2 {
+		t.Errorf("%d rows marked as changed, want 2", n)
+	}
+}
+
+func TestTransition(t *testing.T) {
+	for want, c := range map[string]bench.Change{
+		"FAIL -> PASS":      {Kind: bench.Improved, Was: bench.Fail, Now: bench.Pass},
+		"(new) -> WARN":     {Kind: bench.Added, Now: bench.Warn},
+		"FAIL -> (not run)": {Kind: bench.Removed, Was: bench.Fail},
+	} {
+		if got := Transition(c); got != want {
+			t.Errorf("Transition(%+v) = %q, want %q", c, got, want)
 		}
 	}
 }
