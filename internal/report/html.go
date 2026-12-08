@@ -15,9 +15,10 @@ func HTML(w io.Writer, r *bench.Report) error {
 }
 
 var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
-	"lower": func(s bench.State) string { return strings.ToLower(string(s)) },
-	"join":  strings.Join,
-	"trim":  strings.TrimSpace,
+	"lower":   func(s bench.State) string { return strings.ToLower(string(s)) },
+	"join":    strings.Join,
+	"trim":    strings.TrimSpace,
+	"profile": ProfileName,
 }).Parse(`<!doctype html>
 <html lang="en">
 <head>
@@ -46,6 +47,12 @@ summary::-webkit-details-marker{display:none}.id{font-family:ui-monospace,Menlo,
 code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin:2px 0}
 .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px}
 .filters{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap}.filters label{cursor:pointer;user-select:none}
+.scroll{overflow-x:auto}
+.profiles{border-collapse:collapse;margin:16px 0;width:100%;max-width:720px;font-variant-numeric:tabular-nums}
+.profiles caption{text-align:left;color:var(--muted);font-size:12px;padding-bottom:4px}
+.profiles th,.profiles td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--line)}
+.profiles th:first-child{text-align:left}.profiles thead th{color:var(--muted);font-weight:500;font-size:12px}
+.profiles td{font-weight:600}
 .warnings{background:var(--card);border-left:3px solid var(--warn);padding:8px 12px;margin:12px 0}
 </style>
 </head>
@@ -68,6 +75,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <div class="tile"><small>Info</small><b style="color:var(--info)">{{.Totals.Info}}</b></div>
 <div class="tile"><small>Skip</small><b style="color:var(--skip)">{{.Totals.Skip}}</b></div>
 </div>
+{{if gt (len .Totals.Profiles) 1}}
+<div class="scroll"><table class="profiles">
+<caption>By CIS profile</caption>
+<thead><tr><th scope="col">Profile</th><th scope="col">Checks</th><th scope="col">Pass</th><th scope="col">Fail</th><th scope="col">Warn</th><th scope="col">Info</th><th scope="col">Skip</th><th scope="col">Automated compliance</th></tr></thead>
+<tbody>
+{{range .Totals.Profiles}}<tr><th scope="row">{{profile .Level}}</th><td>{{.Checks}}</td><td style="color:var(--pass)">{{.Pass}}</td><td style="color:var(--fail)">{{.Fail}}</td><td style="color:var(--warn)">{{.Warn}}</td><td style="color:var(--info)">{{.Info}}</td><td style="color:var(--skip)">{{.Skip}}</td><td>{{printf "%.1f" .Score}}%</td></tr>
+{{end}}</tbody>
+</table></div>
+{{end}}
 <div class="filters" id="filters">
 <label><input type="checkbox" value="pass" checked> PASS</label>
 <label><input type="checkbox" value="fail" checked> FAIL</label>

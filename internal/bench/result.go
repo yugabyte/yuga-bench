@@ -39,6 +39,22 @@ type Totals struct {
 	// Score is the percentage of scored (automated) controls that passed,
 	// excluding skipped ones.
 	Score float64 `json:"score"`
+	// Profiles breaks the totals down by CIS profile, so one Level 2 run
+	// also gives the Level 1 result.
+	Profiles []ProfileTotals `json:"profiles,omitempty"`
+}
+
+// ProfileTotals counts the results that belong to one CIS profile. Profiles
+// are cumulative, as in the benchmark: Level 2 includes every Level 1 control.
+type ProfileTotals struct {
+	Level  int     `json:"level"`
+	Checks int     `json:"checks"`
+	Pass   int     `json:"pass"`
+	Fail   int     `json:"fail"`
+	Warn   int     `json:"warn"`
+	Info   int     `json:"info"`
+	Skip   int     `json:"skip"`
+	Score  float64 `json:"score"`
 }
 
 // Metadata describes the scan.
@@ -66,11 +82,30 @@ type Report struct {
 	Results  []Result `json:"results"`
 }
 
-// Tally computes totals for the report.
+// Tally computes totals for the report, overall and per CIS profile.
 func (r *Report) Tally() {
-	var t Totals
-	scored, passed := 0, 0
+	maxLevel := r.Metadata.Level
 	for _, res := range r.Results {
+		maxLevel = max(maxLevel, res.Level)
+	}
+	all := tally(r.Results, maxLevel)
+	t := Totals{Pass: all.Pass, Fail: all.Fail, Warn: all.Warn, Info: all.Info, Skip: all.Skip, Score: all.Score}
+	for level := 1; level <= maxLevel; level++ {
+		t.Profiles = append(t.Profiles, tally(r.Results, level))
+	}
+	r.Totals = t
+}
+
+// tally counts the results of the profile at level: every control whose own
+// level is at most level.
+func tally(results []Result, level int) ProfileTotals {
+	t := ProfileTotals{Level: level}
+	scored, passed := 0, 0
+	for _, res := range results {
+		if res.Level > level {
+			continue
+		}
+		t.Checks++
 		switch res.State {
 		case Pass:
 			t.Pass++
@@ -93,5 +128,5 @@ func (r *Report) Tally() {
 	if scored > 0 {
 		t.Score = float64(int(float64(passed)/float64(scored)*1000+0.5)) / 10
 	}
-	r.Totals = t
+	return t
 }

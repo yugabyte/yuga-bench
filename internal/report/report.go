@@ -110,8 +110,24 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 		fmt.Fprintf(w, "\n== Summary ==\n")
 		fmt.Fprintf(w, "%d checks PASS\n%d checks FAIL\n%d checks WARN\n%d checks INFO\n%d checks SKIP\n", t.Pass, t.Fail, t.Warn, t.Info, t.Skip)
 		fmt.Fprintf(w, "Automated (scored) compliance: %.1f%%\n", t.Score)
+		if len(t.Profiles) > 1 {
+			fmt.Fprintf(w, "\n== By CIS profile ==\n")
+			for _, p := range t.Profiles {
+				fmt.Fprintf(w, "%-20s %2d checks: %d PASS, %d FAIL, %d WARN, %d INFO, %d SKIP; automated compliance %.1f%%\n",
+					ProfileName(p.Level), p.Checks, p.Pass, p.Fail, p.Warn, p.Info, p.Skip, p.Score)
+			}
+		}
 	}
 	return nil
+}
+
+// ProfileName is the label of a CIS profile. Profiles are cumulative, so
+// Level 2 is named with the Level 1 controls it includes.
+func ProfileName(level int) string {
+	if level <= 1 {
+		return "Level 1"
+	}
+	return fmt.Sprintf("Level %d (L1-L%d)", level, level)
 }
 
 func manualSuffix(r bench.Result) string {

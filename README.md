@@ -73,6 +73,17 @@ failed logins would trigger alerts or lockouts.
 
 The *automated compliance* score is the share of CIS "Automated" controls that `PASS`.
 
+A Level 2 run (the default) also reports the Level 1 profile on its own, so one report answers
+both. Profiles are cumulative, as in the benchmark: Level 2 includes every Level 1 control.
+
+```text
+== By CIS profile ==
+Level 1              44 checks: 21 PASS, 17 FAIL, 1 WARN, 5 INFO, 0 SKIP; automated compliance 59.3%
+Level 2 (L1-L2)      54 checks: 23 PASS, 23 FAIL, 1 WARN, 7 INFO, 0 SKIP; automated compliance 60.0%
+```
+
+The text and HTML reports show this breakdown; JSON has it as `totals.profiles`.
+
 ### Useful flags
 
 ```text
