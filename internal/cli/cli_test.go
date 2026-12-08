@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -138,6 +139,52 @@ func TestPolicyOverride(t *testing.T) {
 	_, err := run(t, "--host-root", root, "--tserver-url", srv.URL, "--skip-ysql", "--skip-ycql", "--policy", pol)
 	if err == nil || !strings.Contains(err.Error(), "not_a_key") {
 		t.Fatalf("expected unknown policy key error, got %v", err)
+	}
+}
+
+// The report must say which policy its results were judged against.
+func TestPolicyRecordedInReport(t *testing.T) {
+	root := fixtureRoot(t)
+	srv := webUI(t)
+	dir := t.TempDir()
+	base := []string{"--host-root", root, "--tserver-url", srv.URL, "--master-url", srv.URL,
+		"--skip-ysql", "--skip-ycql", "--no-probes", "--timeout", "2s", "--format", "json"}
+	scan := func(name string, args ...string) *bench.PolicyInfo {
+		t.Helper()
+		file := filepath.Join(dir, name)
+		if out, err := run(t, append(append(base, "--output", file), args...)...); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rep bench.Report
+		if err := json.Unmarshal(data, &rep); err != nil {
+			t.Fatal(err)
+		}
+		if rep.Metadata.Policy == nil {
+			t.Fatal("report has no policy metadata")
+		}
+		return rep.Metadata.Policy
+	}
+
+	if p := scan("default.json"); p.Source != "default" || p.SHA256 != "" || len(p.Overrides) != 0 {
+		t.Errorf("default run: policy = %+v", p)
+	}
+
+	pol := filepath.Join(dir, "p.yaml")
+	content := "log_destinations: [stderr, syslog]\nlog_hostname: \"off\"\n"
+	if err := os.WriteFile(pol, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := scan("policy.json", "--policy", pol)
+	if p.Source != pol || p.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(content))) {
+		t.Errorf("policy run: source = %q, sha256 = %q", p.Source, p.SHA256)
+	}
+	want := bench.PolicyOverride{Key: "log_destinations", Default: "[stderr]", Value: "[stderr, syslog]"}
+	if len(p.Overrides) != 1 || p.Overrides[0] != want {
+		t.Errorf("policy run: overrides = %+v, want only %+v", p.Overrides, want)
 	}
 }
 

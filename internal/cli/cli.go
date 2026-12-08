@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -208,11 +209,19 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 	if err := checks.Validate(b.Controls); err != nil {
 		return err
 	}
+	policy := &bench.PolicyInfo{Source: bench.DefaultPolicySource, Definitions: o.configDir}
 	if o.policyFile != "" {
-		p, err := bench.LoadPolicyFile(o.policyFile)
+		data, err := os.ReadFile(o.policyFile)
 		if err != nil {
 			return err
 		}
+		p, err := bench.ParsePolicy(data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", o.policyFile, err)
+		}
+		policy.Source = o.policyFile
+		policy.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+		policy.Overrides = b.Policy.Overrides(p)
 		if err := b.Policy.Merge(p); err != nil {
 			return fmt.Errorf("%s: %w", o.policyFile, err)
 		}
@@ -268,7 +277,7 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 			Benchmark: b.ID, BenchmarkVersion: b.Controls.Version, BenchmarkTitle: b.Controls.Title,
 			Hostname: node.Hostname, Roles: node.Roles(), YBVersion: node.Version, Level: o.level,
 			StartedAt: start, Duration: time.Since(start).Round(time.Millisecond).String(),
-			Connections: conns, Warnings: warnings,
+			Connections: conns, Warnings: warnings, Policy: policy,
 		},
 		Results: results,
 	}

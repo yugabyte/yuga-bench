@@ -168,3 +168,45 @@ func TestExamplePolicyIsValid(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPolicyOverrides(t *testing.T) {
+	def, err := ParsePolicy([]byte(`
+log_destinations: [stderr]
+log_hostname: "off"
+log_rotation_age_max_minutes: 1440
+fail_on_end_of_maintenance: true
+ysql_default_credentials: ["yugabyte:yugabyte"]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := ParsePolicy([]byte(`
+log_destinations: [stderr, syslog]
+log_hostname: "off"                 # restates the default: not an override
+log_rotation_age_max_minutes: 1440  # same
+fail_on_end_of_maintenance: false
+ysql_default_credentials: ["yugabyte:yugabyte", "admin:Welcome1"]
+not_a_key: 1                        # left for Merge to reject
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := def.Overrides(user)
+	want := []PolicyOverride{
+		{Key: "fail_on_end_of_maintenance", Default: "true", Value: "false"},
+		{Key: "log_destinations", Default: "[stderr]", Value: "[stderr, syslog]"},
+		// Default logins are passwords: the report says the key changed, not to what.
+		{Key: "ysql_default_credentials", Default: "(not shown)", Value: "(not shown)"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("overrides = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("override %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+	if o := def.Overrides(Policy{}); len(o) != 0 {
+		t.Errorf("empty policy file gives overrides %+v", o)
+	}
+}

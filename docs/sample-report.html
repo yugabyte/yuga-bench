@@ -28,6 +28,9 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 .filters{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap}.filters label{cursor:pointer;user-select:none}
 .manual{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
 .manual.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
+summary{flex-wrap:wrap}summary span{min-width:0;overflow-wrap:anywhere}
+.meta span.wrap{white-space:normal;word-break:break-word}
+.profiles.overrides th,.profiles.overrides td{text-align:left;font-weight:400;word-break:break-word}
 .scroll{overflow-x:auto}
 .profiles{border-collapse:collapse;margin:16px 0;width:100%;max-width:720px;font-variant-numeric:tabular-nums}
 .profiles caption{text-align:left;color:var(--muted);font-size:12px;padding-bottom:4px}
@@ -64,7 +67,9 @@ a{color:inherit;text-decoration:none}
 <span>Profile Level 2</span>
 <span>2026-11-30 12:00 UTC</span>
 <span>yuga-bench sample</span>
+<span class="wrap">Policy default</span>
 </div>
+
 
 <div class="tiles">
 <div class="tile"><small>Automated compliance</small><b>40.0%</b><small>12 of 30 automated controls</small></div>
@@ -114,7 +119,7 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>Verify the installed package was downloaded from software.yugabyte.com and its checksum matched the published .sha file.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport2698332885/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport2698332885/001/opt/yb/bin/yb-tserver</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport401836554/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport401836554/001/opt/yb/bin/yb-tserver</li></ul></dd>
 <dt>Audit</dt><dd>Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.</dd>
 <dt>Remediation</dt><dd>Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.</dd>
 
@@ -962,7 +967,7 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>yb-admin list_snapshot_schedules failed: command not found: yb-admin list_snapshot_schedules: </dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport2698332885/001/opt/yb/bin/yb-admin</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport401836554/001/opt/yb/bin/yb-admin</li></ul></dd>
 <dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.</dd>
 <dt>Remediation</dt><dd>Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 

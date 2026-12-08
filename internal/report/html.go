@@ -43,6 +43,7 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"join":     strings.Join,
 	"trim":     strings.TrimSpace,
 	"profile":  ProfileName,
+	"policy":   PolicySummary,
 	"sections": sectionCounts,
 }).Parse(`<!doctype html>
 <html lang="en">
@@ -74,6 +75,9 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 .filters{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap}.filters label{cursor:pointer;user-select:none}
 .manual{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
 .manual.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
+summary{flex-wrap:wrap}summary span{min-width:0;overflow-wrap:anywhere}
+.meta span.wrap{white-space:normal;word-break:break-word}
+.profiles.overrides th,.profiles.overrides td{text-align:left;font-weight:400;word-break:break-word}
 .scroll{overflow-x:auto}
 .profiles{border-collapse:collapse;margin:16px 0;width:100%;max-width:720px;font-variant-numeric:tabular-nums}
 .profiles caption{text-align:left;color:var(--muted);font-size:12px;padding-bottom:4px}
@@ -110,7 +114,15 @@ a{color:inherit;text-decoration:none}
 <span>Profile Level {{.Metadata.Level}}</span>
 <span>{{.Metadata.StartedAt.Format "2006-01-02 15:04 MST"}}</span>
 <span>{{.Metadata.Tool}} {{.Metadata.ToolVersion}}</span>
+{{if .Metadata.Policy}}<span class="wrap">Policy {{policy .Metadata.Policy}}</span>{{end}}
 </div>
+{{if .Metadata.Policy}}{{if .Metadata.Policy.Overrides}}<div class="scroll"><table class="profiles overrides">
+<caption>Policy overrides: these results were judged against values that differ from the benchmark defaults</caption>
+<thead><tr><th scope="col">Key</th><th scope="col">Value used</th><th scope="col">Default</th></tr></thead>
+<tbody>
+{{range .Metadata.Policy.Overrides}}<tr><th scope="row"><code>{{.Key}}</code></th><td><code>{{.Value}}</code></td><td><code>{{.Default}}</code></td></tr>
+{{end}}</tbody>
+</table></div>{{end}}{{end}}
 {{if .Metadata.Warnings}}<div class="warnings">{{range .Metadata.Warnings}}<div>{{.}}</div>{{end}}</div>{{end}}
 <div class="tiles">
 <div class="tile"><small>Automated compliance</small><b>{{printf "%.1f" .Totals.Score}}%</b><small>{{.Totals.Automated.Pass}} of {{.Totals.Automated.Assessed}} automated controls</small></div>

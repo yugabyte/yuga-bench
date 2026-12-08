@@ -110,7 +110,34 @@ type Metadata struct {
 	Duration         string    `json:"duration"`
 	Connections      []string  `json:"connections,omitempty"`
 	Warnings         []string  `json:"warnings,omitempty"`
+	// Policy says which organisation policy the results were judged against.
+	// It is nil in reports written before this field existed.
+	Policy *PolicyInfo `json:"policy,omitempty"`
 }
+
+// PolicyInfo identifies the organisation policy of a scan, so two reports can
+// be compared knowing whether they applied the same rules.
+type PolicyInfo struct {
+	// Source is "default" or the --policy file.
+	Source string `json:"source"`
+	// SHA256 is the checksum of the --policy file.
+	SHA256 string `json:"sha256,omitempty"`
+	// Definitions is the --config-dir, when the built-in benchmark
+	// definitions (and with them the policy defaults) were replaced.
+	Definitions string `json:"definitions,omitempty"`
+	// Overrides lists the keys whose value differs from the default.
+	Overrides []PolicyOverride `json:"overrides,omitempty"`
+}
+
+// PolicyOverride is one policy key set to a non-default value.
+type PolicyOverride struct {
+	Key     string `json:"key"`
+	Default string `json:"default"`
+	Value   string `json:"value"`
+}
+
+// DefaultPolicySource is PolicyInfo.Source when no --policy file is used.
+const DefaultPolicySource = "default"
 
 // Report is a full scan report.
 type Report struct {

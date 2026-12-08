@@ -221,3 +221,64 @@ func TestHTMLIsPrintableAndSelfContained(t *testing.T) {
 		}
 	}
 }
+
+func TestPolicyShownInReports(t *testing.T) {
+	r := sample(2)
+
+	// Reports written before the policy was recorded have none: say nothing.
+	if out := render(t, "text", r); strings.Contains(out, "Policy:") {
+		t.Errorf("text output has a policy line without policy metadata\n%s", out)
+	}
+
+	r.Metadata.Policy = &bench.PolicyInfo{Source: bench.DefaultPolicySource}
+	if out := render(t, "text", r); !strings.Contains(out, "Policy: default\n") {
+		t.Errorf("text output missing the default policy line\n%s", out)
+	}
+	if out := render(t, "html", r); !strings.Contains(out, "Policy default</span>") || strings.Contains(out, "Policy overrides") {
+		t.Error("html output: want the default policy and no overrides table")
+	}
+
+	r.Metadata.Policy = &bench.PolicyInfo{
+		Source: "/etc/yuga-bench/policy.yaml",
+		SHA256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		Overrides: []bench.PolicyOverride{
+			{Key: "log_destinations", Default: "[stderr]", Value: "[stderr, syslog]"},
+			{Key: "ysql_admin_roles", Default: "[postgres]", Value: "[postgres, <dba>]"},
+		},
+	}
+	text := render(t, "text", r)
+	for _, want := range []string{
+		"Policy: /etc/yuga-bench/policy.yaml (sha256 0123456789ab), 2 overrides\n",
+		"  log_destinations: [stderr, syslog] (default: [stderr])\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text output missing %q\n%s", want, text)
+		}
+	}
+	html := render(t, "html", r)
+	for _, want := range []string{
+		"Policy /etc/yuga-bench/policy.yaml (sha256 0123456789ab), 2 overrides</span>",
+		"<code>log_destinations</code></th><td><code>[stderr, syslog]</code></td><td><code>[stderr]</code>",
+		"[postgres, &lt;dba&gt;]", // values come from a user file: escaped
+	} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html output missing %q", want)
+		}
+	}
+}
+
+func TestPolicySummary(t *testing.T) {
+	for _, c := range []struct {
+		p    bench.PolicyInfo
+		want string
+	}{
+		{bench.PolicyInfo{Source: "default"}, "default"},
+		{bench.PolicyInfo{Source: "default", Definitions: "/opt/cfg"}, "default; benchmark definitions from /opt/cfg"},
+		{bench.PolicyInfo{Source: "p.yaml", SHA256: "abcdefabcdefabcdef"}, "p.yaml (sha256 abcdefabcdef), same values as the default"},
+		{bench.PolicyInfo{Source: "p.yaml", Overrides: make([]bench.PolicyOverride, 1)}, "p.yaml, 1 override"},
+	} {
+		if got := PolicySummary(&c.p); got != c.want {
+			t.Errorf("PolicySummary(%+v) = %q, want %q", c.p, got, c.want)
+		}
+	}
+}

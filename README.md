@@ -135,6 +135,19 @@ ycql_allowed_bind_addresses: [10.20.0.11]
 See [examples/policy.example.yaml](examples/policy.example.yaml). Unknown keys are rejected so
 a typo cannot silently fall back to a default.
 
+Every report records the policy it was judged against, so two reports can be compared knowing
+whether they applied the same rules: the file, its SHA-256, and each key whose value differs
+from the default (JSON: `metadata.policy`). A `--config-dir` is recorded too.
+
+```text
+Policy: /etc/yuga-bench/policy.yaml (sha256 f8655a380c19), 2 overrides
+  log_destinations: [stderr, syslog] (default: [stderr])
+  ysql_admin_roles: [postgres, yugabyte, yb_superuser, dba_admin] (default: [postgres, yugabyte, yb_superuser])
+```
+
+The values of `ycql_default_credentials` and `ysql_default_credentials` are passwords, so a
+report only says that they were changed.
+
 ## Scope
 
 yuga-bench audits **one DB node**: a node running `yb-tserver`. It refuses to run on a node

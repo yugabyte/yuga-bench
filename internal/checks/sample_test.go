@@ -24,7 +24,8 @@ func TestWriteSampleReport(t *testing.T) {
 		Metadata: bench.Metadata{Tool: "yuga-bench", ToolVersion: "sample", SchemaVersion: bench.SchemaVersion,
 			Benchmark: b.ID, BenchmarkVersion: b.Controls.Version, BenchmarkTitle: b.Controls.Title,
 			Hostname: "yb-node-1 (sample data)", Roles: []string{"master", "tserver"}, YBVersion: env.Node.Version,
-			Level: 2, StartedAt: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)},
+			Level: 2, StartedAt: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC),
+			Policy: &bench.PolicyInfo{Source: bench.DefaultPolicySource}},
 		Results: Run(context.Background(), env, b.Controls, Filter{Level: 2}),
 	}
 	rep.Tally()

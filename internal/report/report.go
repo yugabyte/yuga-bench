@@ -65,6 +65,12 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 	for _, c := range m.Connections {
 		fmt.Fprintf(w, "Connection: %s\n", c)
 	}
+	if p := m.Policy; p != nil {
+		fmt.Fprintf(w, "Policy: %s\n", PolicySummary(p))
+		for _, ov := range p.Overrides {
+			fmt.Fprintf(w, "  %s: %s (default: %s)\n", ov.Key, ov.Value, ov.Default)
+		}
+	}
 	for _, wmsg := range m.Warnings {
 		fmt.Fprintf(w, "%s %s\n", tag(bench.Warn, o.Color), wmsg)
 	}
@@ -122,6 +128,29 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 		}
 	}
 	return nil
+}
+
+// PolicySummary describes the policy of a scan on one line.
+func PolicySummary(p *bench.PolicyInfo) string {
+	s := "default"
+	if p.Source != bench.DefaultPolicySource {
+		s = p.Source
+		if len(p.SHA256) >= 12 {
+			s += " (sha256 " + p.SHA256[:12] + ")"
+		}
+		switch n := len(p.Overrides); n {
+		case 0:
+			s += ", same values as the default"
+		case 1:
+			s += ", 1 override"
+		default:
+			s += fmt.Sprintf(", %d overrides", n)
+		}
+	}
+	if p.Definitions != "" {
+		s += "; benchmark definitions from " + p.Definitions
+	}
+	return s
 }
 
 // ProfileName is the label of a CIS profile. Profiles are cumulative, so
