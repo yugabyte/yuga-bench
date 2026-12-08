@@ -1,12 +1,36 @@
 package report
 
 import (
+	"fmt"
 	"html/template"
 	"io"
 	"strings"
 
 	"github.com/yugabyte/yuga-bench/internal/bench"
 )
+
+// sectionCounts returns, per section, a summary such as "3 pass · 2 fail".
+// States with no results are left out.
+func sectionCounts(results []bench.Result) map[string]string {
+	counts := map[string]map[bench.State]int{}
+	for _, r := range results {
+		if counts[r.Group] == nil {
+			counts[r.Group] = map[bench.State]int{}
+		}
+		counts[r.Group][r.State]++
+	}
+	out := map[string]string{}
+	for group, c := range counts {
+		var parts []string
+		for _, st := range []bench.State{bench.Pass, bench.Fail, bench.Warn, bench.Info, bench.Skip} {
+			if c[st] > 0 {
+				parts = append(parts, fmt.Sprintf("%d %s", c[st], strings.ToLower(string(st))))
+			}
+		}
+		out[group] = strings.Join(parts, " · ")
+	}
+	return out
+}
 
 // HTML renders a single self-contained file (no external assets, so it works
 // on air-gapped hosts and as an audit attachment).
@@ -15,10 +39,11 @@ func HTML(w io.Writer, r *bench.Report) error {
 }
 
 var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
-	"lower":   func(s bench.State) string { return strings.ToLower(string(s)) },
-	"join":    strings.Join,
-	"trim":    strings.TrimSpace,
-	"profile": ProfileName,
+	"lower":    func(s bench.State) string { return strings.ToLower(string(s)) },
+	"join":     strings.Join,
+	"trim":     strings.TrimSpace,
+	"profile":  ProfileName,
+	"sections": sectionCounts,
 }).Parse(`<!doctype html>
 <html lang="en">
 <head>
@@ -55,6 +80,24 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 .profiles th,.profiles td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--line)}
 .profiles th:first-child{text-align:left}.profiles thead th{color:var(--muted);font-weight:500;font-size:12px}
 .profiles td{font-weight:600}
+h2 small{font-weight:400;font-size:12px;color:var(--muted);margin-left:8px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.tools input[type=search]{flex:1;min-width:180px;max-width:360px;padding:5px 8px;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.tools button{padding:5px 10px;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.tools button:hover{border-color:var(--muted)}
+.tools input:focus-visible,.tools button:focus-visible,summary:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+#count{color:var(--muted);font-size:12px}
+@media print{
+:root{--bg:#fff;--fg:#1d2330;--muted:#5d6678;--line:#e3e6ec;--card:#fff;
+--pass:#1f883d;--fail:#cf222e;--warn:#bf8700;--info:#0969da;--skip:#6e7781}
+body{font-size:11px}main{max-width:none;padding:0}
+.filters,.tools{display:none}
+.tiles{grid-template-columns:repeat(6,1fr)}
+.state{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+details,.tile,tr{break-inside:avoid}h2{break-after:avoid}
+details::details-content{display:block;content-visibility:visible}
+a{color:inherit;text-decoration:none}
+}
 .warnings{background:var(--card);border-left:3px solid var(--warn);padding:8px 12px;margin:12px 0}
 </style>
 </head>
@@ -98,10 +141,18 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <label><input type="checkbox" value="info" checked> INFO</label>
 <label><input type="checkbox" value="skip" checked> SKIP</label>
 </div>
+<div class="tools">
+<input type="search" id="q" placeholder="Search controls, e.g. 5.7 or password" aria-label="Search controls">
+<button type="button" id="expand">Expand all</button>
+<button type="button" id="collapse">Collapse all</button>
+<button type="button" id="print">Print</button>
+<span id="count" aria-live="polite"></span>
+</div>
+{{$sections := sections .Results}}
 {{$group := ""}}
 {{range .Results}}
-{{if ne .Group $group}}{{$group = .Group}}<h2>{{.Group}} {{.GroupText}}</h2>{{end}}
-<details class="row" data-state="{{lower .State}}">
+{{if ne .Group $group}}{{$group = .Group}}<h2 data-group="{{.Group}}">{{.Group}} {{.GroupText}}<small>{{index $sections .Group}}</small></h2>{{end}}
+<details class="row" data-state="{{lower .State}}" data-group="{{.Group}}">
 <summary><span class="state {{lower .State}}">{{.State}}</span><span class="id">{{.ID}}</span><span>{{.Text}}</span>
 <span class="tag">L{{.Level}}</span>{{if eq .Type "manual"}}<span class="tag">Manual</span>{{end}}</summary>
 <div class="body"><dl>
@@ -118,10 +169,32 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 {{end}}
 </main>
 <script>
-document.getElementById('filters').addEventListener('change',function(){
-  var on={};this.querySelectorAll('input').forEach(function(i){on[i.value]=i.checked});
-  document.querySelectorAll('.row').forEach(function(r){r.style.display=on[r.dataset.state]?'':'none'});
-});
+(function(){
+  var rows=[].slice.call(document.querySelectorAll('.row'));
+  var q=document.getElementById('q'),count=document.getElementById('count');
+  function apply(){
+    var on={};document.querySelectorAll('#filters input').forEach(function(i){on[i.value]=i.checked});
+    var term=q.value.trim().toLowerCase(),shown=0,groups={};
+    rows.forEach(function(r){
+      var ok=on[r.dataset.state]&&(!term||r.textContent.toLowerCase().indexOf(term)>=0);
+      r.style.display=ok?'':'none';
+      if(ok){shown++;groups[r.dataset.group]=1}
+    });
+    document.querySelectorAll('h2[data-group]').forEach(function(h){h.style.display=groups[h.dataset.group]?'':'none'});
+    count.textContent=shown===rows.length?'':shown+' of '+rows.length+' controls shown';
+  }
+  function setOpen(v){rows.forEach(function(r){if(r.style.display!=='none')r.open=v})}
+  document.getElementById('filters').addEventListener('change',apply);
+  q.addEventListener('input',apply);
+  document.getElementById('expand').addEventListener('click',function(){setOpen(true)});
+  document.getElementById('collapse').addEventListener('click',function(){setOpen(false)});
+  document.getElementById('print').addEventListener('click',function(){window.print()});
+  // Paper has no way to open a row: print every visible finding expanded,
+  // then put the rows back as they were.
+  var was;
+  window.addEventListener('beforeprint',function(){was=rows.map(function(r){return r.open});setOpen(true)});
+  window.addEventListener('afterprint',function(){if(was)rows.forEach(function(r,i){r.open=was[i]})});
+})();
 </script>
 </body></html>
 `))

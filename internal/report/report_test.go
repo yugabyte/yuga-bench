@@ -181,3 +181,43 @@ func TestSkippedControlsNotCountedAsAssessed(t *testing.T) {
 		t.Error("html output has a manual note without manual controls")
 	}
 }
+
+func TestSectionCounts(t *testing.T) {
+	got := sectionCounts(sample(2).Results)
+	want := map[string]string{"1": "1 pass · 1 fail · 1 info", "5": "1 pass · 1 fail"}
+	if len(got) != len(want) {
+		t.Fatalf("sections = %v, want %v", got, want)
+	}
+	for group, w := range want {
+		if got[group] != w {
+			t.Errorf("section %s = %q, want %q", group, got[group], w)
+		}
+	}
+}
+
+// An auditor prints the report to PDF. Every finding must come out expanded
+// and the on-screen controls must stay off the page, from one file with no
+// external assets.
+func TestHTMLIsPrintableAndSelfContained(t *testing.T) {
+	out := render(t, "html", sample(2))
+	for _, want := range []string{
+		"@media print{",
+		".filters,.tools{display:none}",
+		"details::details-content{display:block",
+		"addEventListener('beforeprint'",
+		"addEventListener('afterprint'",
+		`<input type="search" id="q"`,
+		`<button type="button" id="expand">`,
+		`<h2 data-group="1">1 Install<small>1 pass · 1 fail · 1 info</small></h2>`,
+		`<details class="row" data-state="fail" data-group="5">`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("html output missing %q", want)
+		}
+	}
+	for _, bad := range []string{"<script src", "<link ", "@import", "url(http"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("html output loads an external asset: %q", bad)
+		}
+	}
+}

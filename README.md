@@ -19,6 +19,11 @@ Kubernetes: a single static binary you copy to the DB node and run there.
 
 A sample report generated from test data is in [docs/sample-report.html](docs/sample-report.html).
 
+The HTML report is one file with no external assets. It has a search box, state filters and
+expand/collapse buttons, and it prints: **Print** (or the browser's print to PDF) puts every
+visible finding on the page expanded, with its evidence and remediation, and leaves the
+on-screen controls off. Filter or search first to print only part of it, e.g. the failures.
+
 To bring a node into compliance, see [yuga-hardening](yuga-hardening/README.md): it configures a
 DB node so that yuga-bench passes, and CI proves it on every change.
 

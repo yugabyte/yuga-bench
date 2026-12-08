@@ -34,6 +34,24 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 .profiles th,.profiles td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--line)}
 .profiles th:first-child{text-align:left}.profiles thead th{color:var(--muted);font-weight:500;font-size:12px}
 .profiles td{font-weight:600}
+h2 small{font-weight:400;font-size:12px;color:var(--muted);margin-left:8px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.tools input[type=search]{flex:1;min-width:180px;max-width:360px;padding:5px 8px;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.tools button{padding:5px 10px;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.tools button:hover{border-color:var(--muted)}
+.tools input:focus-visible,.tools button:focus-visible,summary:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+#count{color:var(--muted);font-size:12px}
+@media print{
+:root{--bg:#fff;--fg:#1d2330;--muted:#5d6678;--line:#e3e6ec;--card:#fff;
+--pass:#1f883d;--fail:#cf222e;--warn:#bf8700;--info:#0969da;--skip:#6e7781}
+body{font-size:11px}main{max-width:none;padding:0}
+.filters,.tools{display:none}
+.tiles{grid-template-columns:repeat(6,1fr)}
+.state{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+details,.tile,tr{break-inside:avoid}h2{break-after:avoid}
+details::details-content{display:block;content-visibility:visible}
+a{color:inherit;text-decoration:none}
+}
 .warnings{background:var(--card);border-left:3px solid var(--warn);padding:8px 12px;margin:12px 0}
 </style>
 </head>
@@ -78,17 +96,25 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <label><input type="checkbox" value="info" checked> INFO</label>
 <label><input type="checkbox" value="skip" checked> SKIP</label>
 </div>
+<div class="tools">
+<input type="search" id="q" placeholder="Search controls, e.g. 5.7 or password" aria-label="Search controls">
+<button type="button" id="expand">Expand all</button>
+<button type="button" id="collapse">Collapse all</button>
+<button type="button" id="print">Print</button>
+<span id="count" aria-live="polite"></span>
+</div>
 
 
-<h2>1 Installation and Patches</h2>
-<details class="row" data-state="info">
+
+<h2 data-group="1">1 Installation and Patches<small>4 fail · 2 warn · 1 info</small></h2>
+<details class="row" data-state="info" data-group="1">
 <summary><span class="state info">INFO</span><span class="id">1.1</span><span>Ensure packages are obtained from authorized repositories</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
 <dt>Result</dt><dd>Verify the installed package was downloaded from software.yugabyte.com and its checksum matched the published .sha file.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport4076980864/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport4076980864/001/opt/yb/bin/yb-tserver</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport2698332885/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport2698332885/001/opt/yb/bin/yb-tserver</li></ul></dd>
 <dt>Audit</dt><dd>Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.</dd>
 <dt>Remediation</dt><dd>Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.</dd>
 
@@ -97,7 +123,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="warn">
+<details class="row" data-state="warn" data-group="1">
 <summary><span class="state warn">WARN</span><span class="id">1.2</span><span>Ensure systemd Service Files Are Enabled</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -113,7 +139,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="1">
 <summary><span class="state fail">FAIL</span><span class="id">1.3</span><span>Ensure Data Cluster Initialized Successfully</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -129,7 +155,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="1">
 <summary><span class="state fail">FAIL</span><span class="id">1.4</span><span>Ensure a separate user and group exist for YugabyteDB</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -145,7 +171,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="1">
 <summary><span class="state fail">FAIL</span><span class="id">1.5</span><span>Ensure latest version of YugabyteDB is installed</span>
 <span class="tag">L2</span></summary>
 <div class="body"><dl>
@@ -161,7 +187,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="1">
 <summary><span class="state fail">FAIL</span><span class="id">1.6</span><span>Ensure the YugabyteDB service is run as a non-root user</span>
 <span class="tag">L2</span></summary>
 <div class="body"><dl>
@@ -177,7 +203,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="warn">
+<details class="row" data-state="warn" data-group="1">
 <summary><span class="state warn">WARN</span><span class="id">1.7</span><span>Ensure clocks are synchronized on all nodes</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -192,8 +218,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>2 Directory and File Permissions</h2>
-<details class="row" data-state="fail">
+<h2 data-group="2">2 Directory and File Permissions<small>1 fail</small></h2>
+<details class="row" data-state="fail" data-group="2">
 <summary><span class="state fail">FAIL</span><span class="id">2.1</span><span>Ensure the file permissions mask is correct</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -208,8 +234,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>3 Logging Monitoring and Auditing</h2>
-<details class="row" data-state="pass">
+<h2 data-group="3">3 Logging Monitoring and Auditing<small>15 pass · 10 fail</small></h2>
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.1</span><span>Ensure the log destinations are set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -225,7 +251,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.2</span><span>Ensure the filename pattern for log files is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -241,7 +267,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.3</span><span>Ensure the log file permissions are set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -257,7 +283,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.4</span><span>Ensure &#39;log_truncate_on_rotation&#39; is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -273,7 +299,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.5</span><span>Ensure the maximum log file lifetime is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -289,7 +315,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.6</span><span>Ensure the maximum log file size is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -305,7 +331,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.7</span><span>Ensure the correct syslog facility is selected</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -321,7 +347,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.8</span><span>Ensure syslog messages are not suppressed</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -337,7 +363,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.9</span><span>Ensure syslog messages are not lost due to size</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -353,7 +379,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.10</span><span>Ensure the program name for YugabyteDB syslog messages is correct</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -369,7 +395,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.11</span><span>Ensure the correct messages are written to the server log</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -385,7 +411,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.12</span><span>Ensure the correct YSQL statements generating errors are recorded</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -401,7 +427,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.13</span><span>Ensure &#39;debug_print_parse&#39; is disabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -417,7 +443,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.14</span><span>Ensure &#39;debug_print_rewritten&#39; is disabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -433,7 +459,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.15</span><span>Ensure &#39;debug_print_plan&#39; is disabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -449,7 +475,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.16</span><span>Ensure &#39;debug_pretty_print&#39; is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -465,7 +491,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.17</span><span>Ensure &#39;log_connections&#39; is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -481,7 +507,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.18</span><span>Ensure &#39;log_disconnections&#39; is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -497,7 +523,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.19</span><span>Ensure &#39;log_error_verbosity&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -513,7 +539,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.20</span><span>Ensure &#39;log_hostname&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -529,7 +555,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.21</span><span>Ensure &#39;log_line_prefix&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -545,7 +571,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.22</span><span>Ensure &#39;log_statement&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -561,7 +587,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.23</span><span>Ensure &#39;log_timezone&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -577,7 +603,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.2</span><span>Ensure the YugabyteDB Audit Extension (pgAudit) is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -593,7 +619,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.3</span><span>Ensure that auditing is enabled for YCQL</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -608,8 +634,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>4 User Access and Authorization</h2>
-<details class="row" data-state="info">
+<h2 data-group="4">4 User Access and Authorization<small>2 fail · 1 warn · 2 info</small></h2>
+<details class="row" data-state="info" data-group="4">
 <summary><span class="state info">INFO</span><span class="id">4.1</span><span>Ensure sudo is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -625,7 +651,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="warn">
+<details class="row" data-state="warn" data-group="4">
 <summary><span class="state warn">WARN</span><span class="id">4.2</span><span>Ensure excessive administrative privileges are revoked</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -641,7 +667,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="4">
 <summary><span class="state fail">FAIL</span><span class="id">4.3</span><span>Ensure excessive function privileges are revoked</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -657,7 +683,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="4">
 <summary><span class="state fail">FAIL</span><span class="id">4.4</span><span>Ensure excessive DML privileges are revoked</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -673,7 +699,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="info">
+<details class="row" data-state="info" data-group="4">
 <summary><span class="state info">INFO</span><span class="id">4.5</span><span>Ensure Row Level Security (RLS) is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -688,8 +714,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>5 Access Control / Password Policies</h2>
-<details class="row" data-state="fail">
+<h2 data-group="5">5 Access Control / Password Policies<small>7 fail · 1 warn · 1 info</small></h2>
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.1</span><span>Ensure that authentication is enabled for YCQL interface of the YugabyteDB</span>
 <span class="tag">L2</span></summary>
 <div class="body"><dl>
@@ -705,7 +731,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.2</span><span>Ensure that the default password changed for the cassandra role</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -721,7 +747,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.3</span><span>Ensure the cassandra and superuser roles are separate</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -737,7 +763,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="info">
+<details class="row" data-state="info" data-group="5">
 <summary><span class="state info">INFO</span><span class="id">5.4</span><span>Ensure there are no unnecessary roles or excessive privileges</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -753,7 +779,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="warn">
+<details class="row" data-state="warn" data-group="5">
 <summary><span class="state warn">WARN</span><span class="id">5.5</span><span>Ensure that YCQL only listens for network connections on authorized interfaces</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -769,7 +795,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.6</span><span>Ensure ysql_enable_auth is set to true</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -785,7 +811,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.7</span><span>Ensure the default password is changed for the yugabyte superuser</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -801,7 +827,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.8</span><span>Ensure HBA configuration prohibits weak authentication methods</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -817,7 +843,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.9</span><span>Ensure password_encryption is set to scram-sha-256</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -832,8 +858,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>6 Connection and Login</h2>
-<details class="row" data-state="info">
+<h2 data-group="6">6 Connection and Login<small>1 fail · 1 info</small></h2>
+<details class="row" data-state="info" data-group="6">
 <summary><span class="state info">INFO</span><span class="id">6.1</span><span>Ensure login via &#34;local&#34; UNIX Domain Socket is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -849,7 +875,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="6">
 <summary><span class="state fail">FAIL</span><span class="id">6.2</span><span>Ensure login via &#34;host&#34; TCP/IP Socket is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -864,8 +890,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>7 YugabyteDB Settings</h2>
-<details class="row" data-state="fail">
+<h2 data-group="7">7 YugabyteDB Settings<small>3 fail · 1 info</small></h2>
+<details class="row" data-state="fail" data-group="7">
 <summary><span class="state fail">FAIL</span><span class="id">7.1</span><span>Ensure security-relevant runtime GFlags are configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -881,7 +907,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="7">
 <summary><span class="state fail">FAIL</span><span class="id">7.2</span><span>Ensure TLS is enabled and configured correctly: server to server</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -897,7 +923,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="7">
 <summary><span class="state fail">FAIL</span><span class="id">7.3</span><span>Ensure TLS is enabled and configured correctly: client to server</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -913,7 +939,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="info">
+<details class="row" data-state="info" data-group="7">
 <summary><span class="state info">INFO</span><span class="id">7.4</span><span>Ensure the pgcrypto extension is installed and configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -928,15 +954,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>8 Special Configuration Considerations</h2>
-<details class="row" data-state="warn">
+<h2 data-group="8">8 Special Configuration Considerations<small>1 warn</small></h2>
+<details class="row" data-state="warn" data-group="8">
 <summary><span class="state warn">WARN</span><span class="id">8.1</span><span>Ensure base backups are configured and functional</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
 <dt>Result</dt><dd>yb-admin list_snapshot_schedules failed: command not found: yb-admin list_snapshot_schedules: </dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport4076980864/001/opt/yb/bin/yb-admin</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport2698332885/001/opt/yb/bin/yb-admin</li></ul></dd>
 <dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.</dd>
 <dt>Remediation</dt><dd>Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 
@@ -946,9 +972,31 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 </main>
 <script>
-document.getElementById('filters').addEventListener('change',function(){
-  var on={};this.querySelectorAll('input').forEach(function(i){on[i.value]=i.checked});
-  document.querySelectorAll('.row').forEach(function(r){r.style.display=on[r.dataset.state]?'':'none'});
-});
+(function(){
+  var rows=[].slice.call(document.querySelectorAll('.row'));
+  var q=document.getElementById('q'),count=document.getElementById('count');
+  function apply(){
+    var on={};document.querySelectorAll('#filters input').forEach(function(i){on[i.value]=i.checked});
+    var term=q.value.trim().toLowerCase(),shown=0,groups={};
+    rows.forEach(function(r){
+      var ok=on[r.dataset.state]&&(!term||r.textContent.toLowerCase().indexOf(term)>=0);
+      r.style.display=ok?'':'none';
+      if(ok){shown++;groups[r.dataset.group]=1}
+    });
+    document.querySelectorAll('h2[data-group]').forEach(function(h){h.style.display=groups[h.dataset.group]?'':'none'});
+    count.textContent=shown===rows.length?'':shown+' of '+rows.length+' controls shown';
+  }
+  function setOpen(v){rows.forEach(function(r){if(r.style.display!=='none')r.open=v})}
+  document.getElementById('filters').addEventListener('change',apply);
+  q.addEventListener('input',apply);
+  document.getElementById('expand').addEventListener('click',function(){setOpen(true)});
+  document.getElementById('collapse').addEventListener('click',function(){setOpen(false)});
+  document.getElementById('print').addEventListener('click',function(){window.print()});
+  
+  
+  var was;
+  window.addEventListener('beforeprint',function(){was=rows.map(function(r){return r.open});setOpen(true)});
+  window.addEventListener('afterprint',function(){if(was)rows.forEach(function(r,i){r.open=was[i]})});
+})();
 </script>
 </body></html>
