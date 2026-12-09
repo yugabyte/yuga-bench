@@ -110,6 +110,8 @@ func checkClusterHealth(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 			o.State, o.Reason = bench.Fail, strings.Join(problems, "; ")
 		} else if herr != nil || h.Error != "" {
 			o.State, o.Reason = bench.Warn, "masters are healthy but tserver health could not be read"
+		} else if n := len(h.UnderReplicatedTablets); n > 0 {
+			o.State, o.Reason = bench.Warn, fmt.Sprintf("%d tablet(s) are under-replicated: the cluster is up but has fewer copies of that data than configured. Re-check once it settles; if it persists, find the missing replicas.", n)
 		} else {
 			o.State, o.Reason = bench.Pass, fmt.Sprintf("%d master(s) with one leader; no dead tservers", len(m.Masters))
 		}
@@ -161,10 +163,27 @@ func checkTLSNodeToNode(_ context.Context, env *Env, _ *bench.Check) Outcome {
 			}
 		}
 	}
+	var dirs []string
+	for _, s := range servers(env.Node) {
+		if p := oldProtocols(s); p != "" {
+			problems = append(problems, fmt.Sprintf("yb-%s %s", s.Kind, p))
+		}
+		if d, _, _ := s.Flag("certs_dir"); d != "" && !contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
 	if len(problems) > 0 {
 		return fail("Server-to-server TLS is not enforced: "+strings.Join(problems, "; "), ev...)
 	}
-	return pass("Server-to-server TLS is enabled and insecure connections are refused.", ev...)
+	cev, cproblems, cwarns := certFindings(env, dirs)
+	ev = append(ev, cev...)
+	switch {
+	case len(cproblems) > 0:
+		return fail("Server-to-server TLS is on, but: "+strings.Join(cproblems, "; "), ev...)
+	case len(cwarns) > 0:
+		return warn("Server-to-server TLS is on, but: "+strings.Join(cwarns, "; "), ev...)
+	}
+	return pass("Server-to-server TLS is enabled, insecure connections are refused and the certificates are valid.", ev...)
 }
 
 var snapshotLine = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(\S+)`)

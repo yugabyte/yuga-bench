@@ -2,7 +2,14 @@ package checks
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -27,6 +34,8 @@ type fakeYSQL struct {
 	rls      []collect.Row
 	bypass   []collect.Row
 	authPw   string
+	authMore []collect.Row // other pg_authid rows
+	members  []collect.Row // privileged role memberships
 	hba      []collect.Row
 	pgcrypto bool
 	pgaudit  bool
@@ -91,8 +100,10 @@ func (f *fakeYSQL) Query(_ context.Context, db, sql string, args ...any) ([]coll
 		return nil, nil
 	case strings.Contains(sql, "rolbypassrls AND NOT rolsuper"):
 		return f.bypass, nil
+	case strings.Contains(sql, "pg_auth_members"):
+		return f.members, nil
 	case strings.Contains(sql, "pg_authid"):
-		return []collect.Row{{"rolname": "yugabyte", "pw": f.authPw}}, nil
+		return append([]collect.Row{{"rolname": "yugabyte", "pw": f.authPw, "canlogin": "true", "super": "true"}}, f.authMore...), nil
 	case strings.Contains(sql, "pg_hba_file_rules"):
 		return f.hba, nil
 	case strings.Contains(sql, "pg_available_extensions"):
@@ -130,6 +141,24 @@ func (f fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte,
 	return nil, fmt.Errorf("command not found: %s", key)
 }
 
+var auditTime = time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
+
+// testCert returns a self-signed PEM certificate that expires at notAfter.
+func testCert(t *testing.T, notAfter time.Time) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "10.0.0.5"},
+		NotBefore: notAfter.Add(-2 * 365 * 24 * time.Hour), NotAfter: notAfter}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
 // ---- fixtures --------------------------------------------------------------
 
 type scenario struct {
@@ -144,6 +173,9 @@ type scenario struct {
 	deadNodes    string
 	sudoers      string
 	systemd      bool
+	underRep     string        // JSON list items for under_replicated_tablets
+	certExpires  time.Duration // certificate lifetime left at audit time; 0 = one year
+	keyMode      os.FileMode   // private key mode; 0 = 0600
 }
 
 func hardened() *scenario {
@@ -161,7 +193,7 @@ func hardened() *scenario {
 		ms[k] = v
 	}
 	return &scenario{
-		tserverFlags: ts, masterFlags: ms, uid: 994, umask: "0077", version: "2025.2.1.0",
+		tserverFlags: ts, masterFlags: ms, uid: 994, umask: "0077", version: "2025.2.9.1",
 		systemd: true,
 		sudoers: "%dba ALL= /bin/su - yugabyte\n",
 		ysql: &fakeYSQL{
@@ -261,13 +293,29 @@ func (s *scenario) env(t *testing.T) *Env {
 	}
 	write("/proc/400/comm", "chronyd\n")
 
+	left, mode := s.certExpires, s.keyMode
+	if left == 0 {
+		left = 365 * 24 * time.Hour
+	}
+	if mode == 0 {
+		mode = 0o600
+	}
+	write("/opt/yb/certs/node.10.0.0.5.crt", testCert(t, auditTime.Add(left)))
+	key := filepath.Join(root, "/opt/yb/certs/node.10.0.0.5.key")
+	if err := os.WriteFile(key, []byte("key"), mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(key, mode); err != nil {
+		t.Fatal(err)
+	}
+
 	dead := s.deadNodes
 	master := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/v1/masters":
 			fmt.Fprint(w, `{"masters":[{"instance_id":{"permanent_uuid":"m1"},"registration":{"private_rpc_addresses":[{"host":"10.0.0.5","port":7100}]},"role":"LEADER"}]}`)
 		case "/api/v1/health-check":
-			fmt.Fprintf(w, `{"dead_nodes":[%s],"most_recent_uptime":100,"under_replicated_tablets":[]}`, dead)
+			fmt.Fprintf(w, `{"dead_nodes":[%s],"most_recent_uptime":100,"under_replicated_tablets":[%s]}`, dead, s.underRep)
 		default:
 			http.NotFound(w, r)
 		}
@@ -292,7 +340,7 @@ func (s *scenario) env(t *testing.T) *Env {
 		t.Fatal(err)
 	}
 	return &Env{Node: node, Policy: b.Policy, Releases: b.Releases,
-		Now:  time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC),
+		Now:  auditTime,
 		YSQL: s.ysql, YCQL: s.ycql, YCQLHasCreds: true, Probes: true, MasterURL: master.URL}
 }
 
@@ -494,5 +542,131 @@ func TestBackupCoverage(t *testing.T) {
 	delete(s.runner, "yb-admin list_namespaces")
 	if r := run(s, nil); r.State != bench.Warn {
 		t.Errorf("list_namespaces unavailable: got %s (%s), want WARN", r.State, r.Reason)
+	}
+}
+
+// The tests below cover checks that used to pass on a setting or a flag
+// alone while the thing the control is about was still wrong.
+
+func state(t *testing.T, s *scenario, id string) bench.Result {
+	t.Helper()
+	return runAll(t, s.env(t))[id]
+}
+
+func wantState(t *testing.T, name string, r bench.Result, want bench.State, substr string) {
+	t.Helper()
+	if r.State != want || !strings.Contains(r.Reason, substr) {
+		t.Errorf("%s: got %s (%s), want %s mentioning %q", name, r.State, r.Reason, want, substr)
+	}
+}
+
+func TestStoredMD5HashesFail59(t *testing.T) {
+	s := hardened()
+	s.ysql.authMore = []collect.Row{{"rolname": "legacy_app", "pw": pgauth.MD5("s3cret-long", "legacy_app"), "canlogin": "true", "super": "false"}}
+	wantState(t, "5.9", state(t, s, "5.9"), bench.Fail, "legacy_app")
+}
+
+func TestGuessablePasswordsFail57(t *testing.T) {
+	s := hardened()
+	s.ysql.authMore = []collect.Row{
+		{"rolname": "postgres", "pw": "", "canlogin": "true", "super": "true"},
+		{"rolname": "reports", "pw": pgauth.MD5("reports", "reports"), "canlogin": "true", "super": "false"},
+		{"rolname": "batch", "pw": pgauth.MD5("batch", "batch"), "canlogin": "false", "super": "false"},
+	}
+	r := state(t, s, "5.7")
+	wantState(t, "5.7", r, bench.Fail, "login role reports is the role name")
+	if strings.Contains(r.Reason, "batch") {
+		t.Errorf("5.7 reported a role that cannot log in: %s", r.Reason)
+	}
+	if !strings.Contains(strings.Join(r.Evidence, "\n"), "login superuser postgres has no password") {
+		t.Errorf("5.7 evidence does not mention the passwordless superuser: %v", r.Evidence)
+	}
+}
+
+func TestPrivilegedMembershipWarns42(t *testing.T) {
+	s := hardened()
+	s.ysql.members = []collect.Row{
+		{"member": "etl", "granted": "pg_execute_server_program"},
+		{"member": "yugabyte", "granted": "postgres"},
+	}
+	r := state(t, s, "4.2")
+	wantState(t, "4.2", r, bench.Warn, "1 role(s)")
+	if !strings.Contains(strings.Join(r.Evidence, "\n"), "etl: member of pg_execute_server_program") {
+		t.Errorf("4.2 evidence: %v", r.Evidence)
+	}
+}
+
+func TestPlainHostRuleWarns62(t *testing.T) {
+	scram := func(line, typ string) collect.Row {
+		return collect.Row{"line": line, "type": typ, "database": "all", "user_name": "all", "address": "all", "auth_method": "scram-sha-256"}
+	}
+	reject := collect.Row{"line": "1", "type": "hostnossl", "database": "all", "user_name": "all", "address": "all", "auth_method": "reject"}
+
+	s := hardened()
+	s.ysql.hba = []collect.Row{scram("1", "hostssl"), scram("2", "host")}
+	wantState(t, "host beside hostssl", state(t, s, "6.2"), bench.Warn, "accept logins without TLS")
+
+	s = hardened()
+	s.ysql.hba = []collect.Row{reject, scram("2", "host")}
+	wantState(t, "host after a reject of all non-TLS", state(t, s, "6.2"), bench.Info, "")
+
+	s = hardened()
+	s.ysql.hba = []collect.Row{scram("1", "host"), reject}
+	wantState(t, "reject placed too late", state(t, s, "6.2"), bench.Warn, "accept logins without TLS")
+}
+
+func TestCertificateProblems(t *testing.T) {
+	day := 24 * time.Hour
+	for _, id := range []string{"7.2", "7.3"} {
+		s := hardened()
+		s.certExpires = -day
+		wantState(t, id+" expired", state(t, s, id), bench.Fail, "expired on 2026-11-29")
+
+		s = hardened()
+		s.certExpires = 10 * day
+		wantState(t, id+" expiring", state(t, s, id), bench.Warn, "in 10 day(s)")
+
+		s = hardened()
+		s.keyMode = 0o644
+		wantState(t, id+" key mode", state(t, s, id), bench.Fail, "mode 0644")
+
+		s = hardened()
+		s.tserverFlags["certs_dir"], s.masterFlags["certs_dir"] = "/opt/yb/missing", "/opt/yb/missing"
+		wantState(t, id+" unreadable directory", state(t, s, id), bench.Warn, "could not be read")
+	}
+}
+
+func TestOldTLSProtocolsFail(t *testing.T) {
+	s := hardened()
+	s.tserverFlags["ssl_protocols"], s.masterFlags["ssl_protocols"] = "tls10,tls12", "tls10,tls12"
+	wantState(t, "7.2", state(t, s, "7.2"), bench.Fail, "allows tls10")
+	wantState(t, "7.3", state(t, s, "7.3"), bench.Fail, "allows tls10")
+
+	s = hardened()
+	s.ysql.settings["ssl_min_protocol_version"] = "TLSv1"
+	wantState(t, "7.3 ysql floor", state(t, s, "7.3"), bench.Fail, "TLSv1.2 or later")
+}
+
+func TestWeakCipherTokens(t *testing.T) {
+	if got := strings.Join(weakCipherTokens("HIGH:MEDIUM:+3DES:!aNULL"), ","); got != "MEDIUM,3DES" {
+		t.Errorf("weakCipherTokens = %q", got)
+	}
+	if got := weakCipherTokens("HIGH:!MEDIUM:!3DES:!aNULL"); len(got) != 0 {
+		t.Errorf("removed tokens reported as weak: %v", got)
+	}
+}
+
+func TestUnderReplicatedWarns13(t *testing.T) {
+	s := hardened()
+	s.underRep = `"t1","t2"`
+	wantState(t, "1.3", state(t, s, "1.3"), bench.Warn, "2 tablet(s) are under-replicated")
+}
+
+func TestBehindLatestPatchWarns15(t *testing.T) {
+	s := hardened()
+	s.version = "2025.2.1.0"
+	wantState(t, "1.5", state(t, s, "1.5"), bench.Warn, "behind its latest patch release 2025.2.9.1")
+	if bench.CompareVersions("2025.2.10.0", "2025.2.9.1") <= 0 || bench.CompareVersions("2025.2.9.1-b3", "2025.2.9.1") != 0 {
+		t.Error("CompareVersions orders versions as text or counts the build suffix")
 	}
 }

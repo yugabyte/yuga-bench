@@ -308,7 +308,7 @@ namespace; with `--host-root` those checks fall back to file/process evidence.
 | 5.6 | L1 | automated | `gflag:tserver:ysql_enable_auth` | Ensure ysql_enable_auth is set to true |
 | 5.7 | L1 | manual | `ysql_default_password` | Ensure the default password is changed for the yugabyte superuser |
 | 5.8 | L1 | manual | `hba_weak_methods` | Ensure HBA configuration prohibits weak authentication methods |
-| 5.9 | L1 | automated | `ysql:password_encryption` | Ensure password_encryption is set to scram-sha-256 |
+| 5.9 | L1 | automated | `password_encryption` | Ensure password_encryption is set to scram-sha-256 |
 | 6.1 | L1 | manual | `hba_local` | Ensure login via "local" UNIX Domain Socket is configured correctly |
 | 6.2 | L1 | manual | `hba_host` | Ensure login via "host" TCP/IP Socket is configured correctly |
 | 7.1 | L1 | manual | `runtime_parameters` | Ensure security-relevant runtime GFlags are configured correctly |
@@ -333,12 +333,30 @@ records it in the report's *Note* field.
   yuga-bench checks the server-to-server flags from the remediation
   (`use_node_to_node_encryption=true`, `allow_insecure_connections=false`) on masters and tservers.
 - **1.5** — "latest version" is evaluated as "a supported stable series" using
-  [cfg/releases.yaml](cfg/releases.yaml) (from the YugabyteDB release page). Whether it is the
-  newest patch of that series is left to the operator; keep `releases.yaml` current.
+  [cfg/releases.yaml](cfg/releases.yaml) (from the YugabyteDB release page). Where that file
+  records the latest patch of the series, a node behind it gets a WARN. The file is only as
+  current as its `updated` date; keep it current.
+- **1.3** — under-replicated tablets give a WARN, not a FAIL: they are normal for a short time
+  after a node restarts.
 - **3.1.10** — the benchmark gives no single correct `syslog_ident`; the generic default
   `postgres` fails (policy keys `syslog_ident_disallowed`, `syslog_ident_regex`).
 - **4.3** — functions owned by extensions are excluded; approved functions go in
   `security_definer_allowlist`.
+- **4.2** — a role that is a member of a superuser role, or of `pg_execute_server_program`,
+  `pg_read_server_files` or `pg_write_server_files`, is treated like a role with an
+  administrative attribute. Only direct membership is read.
+- **5.7** — besides the `yugabyte` default, any login role whose password is its own name fails.
+  A login superuser with no password is listed as evidence only: password logins are refused
+  for it, so it is safe as long as no `trust` or `peer` rule matches.
+- **5.9** — the setting alone is not enough: a role that still has an MD5 hash in `pg_authid`
+  fails the control until its password is reset.
+- **6.2** — a plain `host` rule also matches connections without TLS, so it gives a WARN unless
+  an earlier `hostnossl all all all reject` rule comes first.
+- **7.2 / 7.3** — besides the flags: an expired certificate or a private key readable by group
+  or others fails; a certificate within `tls_cert_expiry_warn_days` (30) of expiry, or a
+  certificate directory yuga-bench cannot read, gives a WARN; TLS older than 1.2 fails.
+  `ssl_ciphers` is shown for review and never changes the result, because the benchmark sets
+  no value for it and the server default includes `MEDIUM` and `3DES`.
 - **8.1** — only snapshot schedules visible through `yb-admin` are evaluated. Backups taken by
   YugabyteDB Anywhere to external storage need a documented exception. Every database and YCQL
   keyspace must have its own schedule; one schedule does not cover the rest of the cluster.

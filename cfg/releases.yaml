@@ -2,12 +2,14 @@
 # Source: https://docs.yugabyte.com/stable/releases/ybdb-releases/
 # Update this file (or pass --config-dir) when new release series ship.
 # Dates are YYYY-MM-DD. "preview" series are never supported for production.
-updated: "2026-11-30"
+# "latest" is the newest patch release of a series when this file was updated
+# (from the per-series release notes); 1.5 warns when a node is behind it.
+updated: "2026-12-09"
 series:
-  - {series: "2026.1", kind: STS, released: "2026-06-29", end_of_maintenance: "2027-06-29", end_of_life: "2027-12-29"}
-  - {series: "2025.2", kind: LTS, released: "2025-12-11", end_of_maintenance: "2027-12-11", end_of_life: "2028-06-11"}
-  - {series: "2025.1", kind: STS, released: "2025-07-23", end_of_maintenance: "2026-07-23", end_of_life: "2027-01-23"}
-  - {series: "2024.2", kind: LTS, released: "2024-12-09", end_of_maintenance: "2026-12-09", end_of_life: "2027-06-09"}
+  - {series: "2026.1", latest: "2026.1.3.2", kind: STS, released: "2026-06-29", end_of_maintenance: "2027-06-29", end_of_life: "2027-12-29"}
+  - {series: "2025.2", latest: "2025.2.9.1", kind: LTS, released: "2025-12-11", end_of_maintenance: "2027-12-11", end_of_life: "2028-06-11"}
+  - {series: "2025.1", latest: "2025.1.4.0", kind: STS, released: "2025-07-23", end_of_maintenance: "2026-07-23", end_of_life: "2027-01-23"}
+  - {series: "2024.2", latest: "2024.2.11.0", kind: LTS, released: "2024-12-09", end_of_maintenance: "2026-12-09", end_of_life: "2027-06-09"}
   - {series: "2024.1", kind: STS, released: "2024-06-04", end_of_maintenance: "2025-09-04", end_of_life: "2026-03-07"}
   - {series: "2.25",   kind: preview}
   - {series: "2.23",   kind: preview}

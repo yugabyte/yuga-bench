@@ -124,7 +124,7 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>Verify the installed package was downloaded from software.yugabyte.com and its checksum matched the published .sha file.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport797657979/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport797657979/001/opt/yb/bin/yb-tserver</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport544152063/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport544152063/001/opt/yb/bin/yb-tserver</li></ul></dd>
 <dt>Audit</dt><dd>Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.</dd>
 <dt>Remediation</dt><dd>Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.</dd>
 
@@ -157,7 +157,7 @@ a{color:inherit;text-decoration:none}
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>master 10.0.0.5:7100 role=LEADER error=false</li><li>dead tservers: 1, under-replicated tablets: 0</li></ul></dd>
-<dt>Audit</dt><dd>Query the master web API (/api/v1/masters and /api/v1/health-check); all masters must be reachable with one leader and no tserver may be dead.</dd>
+<dt>Audit</dt><dd>Query the master web API (/api/v1/masters and /api/v1/health-check); all masters must be reachable with one leader and no tserver may be dead. Under-replicated tablets give a warning.</dd>
 <dt>Remediation</dt><dd>Investigate dead masters/tservers with yb-admin list_all_masters / list_all_tablet_servers and the troubleshooting guide.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/troubleshoot/">https://docs.yugabyte.com/preview/troubleshoot/</a></div></dd>
@@ -188,8 +188,8 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>2.20 is end of life.</dd>
 <dt>Expected</dt><dd><code>a supported stable (LTS/STS) series</code></dd>
 <dt>Actual</dt><dd><code>2.20.1.0</code></dd>
-<dt>Evidence</dt><dd><ul class="ev"><li>running 2.20.1.0 (series 2.20, from test)</li><li>release data: releases.yaml updated 2026-11-30</li><li>2.20 LTS: released 2023-11-13, end of maintenance 2025-11-13, end of life 2026-05-13</li></ul></dd>
-<dt>Audit</dt><dd>Read the running version (/api/v1/version-info) and compare its release series with the support timeline in releases.yaml. Preview, end-of-maintenance and end-of-life series fail.</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>running 2.20.1.0 (series 2.20, from test)</li><li>release data: releases.yaml updated 2026-12-09</li><li>2.20 LTS: released 2023-11-13, end of maintenance 2025-11-13, end of life 2026-05-13</li></ul></dd>
+<dt>Audit</dt><dd>Read the running version (/api/v1/version-info) and compare its release series with the support timeline in releases.yaml. Preview, end-of-maintenance and end-of-life series fail. A supported series that is behind the latest patch recorded in releases.yaml gives a warning.</dd>
 <dt>Remediation</dt><dd>Upgrade to the latest maintenance release of a supported stable (LTS/STS) series, then promote AutoFlags and finalize the YSQL upgrade.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/manage/upgrade-deployment/">https://docs.yugabyte.com/preview/manage/upgrade-deployment/</a></div><div><a href="https://docs.yugabyte.com/stable/releases/ybdb-releases/">https://docs.yugabyte.com/stable/releases/ybdb-releases/</a></div></dd>
@@ -665,11 +665,11 @@ a{color:inherit;text-decoration:none}
 <summary><span class="state warn">WARN</span><span class="id">4.2</span><span>Ensure excessive administrative privileges are revoked</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>1 role(s) outside ysql_admin_roles hold administrative attributes; confirm each is required.</dd>
+<dt>Result</dt><dd>1 role(s) outside ysql_admin_roles hold administrative attributes or belong to a privileged role; confirm each is required.</dd>
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>appuser: CREATEROLE,CREATEDB (login=true)</li></ul></dd>
-<dt>Audit</dt><dd>List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS that are not in policy key ysql_admin_roles.</dd>
+<dt>Audit</dt><dd>List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS, and roles that are members of a superuser role or of pg_execute_server_program, pg_read_server_files or pg_write_server_files, that are not in policy key ysql_admin_roles.</dd>
 <dt>Remediation</dt><dd>ALTER ROLE &lt;role&gt; NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS for application roles; split owner (DDL) and user (DML) roles.</dd>
 
 
@@ -829,7 +829,7 @@ a{color:inherit;text-decoration:none}
 
 
 
-<dt>Audit</dt><dd>Attempt a YSQL TCP login as yugabyte/yugabyte, and check pg_authid for an empty or default MD5 password for the yugabyte role. Disable the login probe with --no-probes.</dd>
+<dt>Audit</dt><dd>Attempt a YSQL TCP login as yugabyte/yugabyte, and check pg_authid for an empty or default password for the yugabyte role and for any other login role whose password is its own name. Disable the login probe with --no-probes.</dd>
 <dt>Remediation</dt><dd>ALTER ROLE yugabyte WITH PASSWORD &#39;&lt;strong password&gt;&#39;; store it in your secrets manager.</dd>
 
 
@@ -857,12 +857,12 @@ a{color:inherit;text-decoration:none}
 <summary><span class="state fail">FAIL</span><span class="id">5.9</span><span>Ensure password_encryption is set to scram-sha-256</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:password_encryption = md5, expected eq &#34;scram-sha-256&#34;</dd>
-<dt>Expected</dt><dd><code>eq &#34;scram-sha-256&#34;</code></dd>
+<dt>Result</dt><dd>password_encryption = md5, expected scram-sha-256; 1 role(s) still have an MD5 password hash: yugabyte</dd>
+<dt>Expected</dt><dd><code>scram-sha-256, and no password stored as MD5</code></dd>
 <dt>Actual</dt><dd><code>md5</code></dd>
-
-<dt>Audit</dt><dd>YSQL: SHOW password_encryption;</dd>
-<dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;password_encryption=scram-sha-256&#34; and reset existing MD5 passwords.</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>password_encryption = md5</li></ul></dd>
+<dt>Audit</dt><dd>SHOW password_encryption must be scram-sha-256, and no role in pg_authid may still have an MD5 password hash (the setting only applies to passwords set afterwards). Reading pg_authid needs a superuser.</dd>
+<dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;password_encryption=scram-sha-256&#34;, then reset the password of every role that still has an MD5 hash (ALTER ROLE &lt;role&gt; PASSWORD &#39;...&#39;).</dd>
 
 
 </dl></div>
@@ -893,7 +893,7 @@ a{color:inherit;text-decoration:none}
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>line 1: host all all all trust</li></ul></dd>
-<dt>Audit</dt><dd>Review host/hostssl/hostnossl rules; trust, password and ident must not be used for TCP logins, md5 should be replaced by scram-sha-256, and superuser access should require hostssl.</dd>
+<dt>Audit</dt><dd>Review host/hostssl/hostnossl rules; trust, password and ident must not be used for TCP logins, md5 should be replaced by scram-sha-256, and no rule may accept a login without TLS (a plain host rule does, unless an earlier &#39;hostnossl all all all reject&#39; rule comes first).</dd>
 <dt>Remediation</dt><dd>Use hostssl ... scram-sha-256 (or cert) rules and a hostnossl ... reject rule for privileged roles in --ysql_hba_conf_csv.</dd>
 
 
@@ -925,7 +925,7 @@ a{color:inherit;text-decoration:none}
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>yb-master --use_node_to_node_encryption=false (default)</li><li>yb-master --allow_insecure_connections=true (default)</li><li>yb-tserver --use_node_to_node_encryption=false (default)</li><li>yb-tserver --allow_insecure_connections=true (default)</li></ul></dd>
-<dt>Audit</dt><dd>use_node_to_node_encryption=true and allow_insecure_connections=false on every local yb-master and yb-tserver.</dd>
+<dt>Audit</dt><dd>use_node_to_node_encryption=true and allow_insecure_connections=false on every local yb-master and yb-tserver; ssl_protocols must not allow anything older than TLS 1.2; certificates in certs_dir must not be expired (warning within policy key tls_cert_expiry_warn_days) and private keys must not be readable by group or others.</dd>
 <dt>Remediation</dt><dd>Provision node certificates and start masters and tservers with --use_node_to_node_encryption=true --allow_insecure_connections=false --certs_dir=&lt;dir&gt;.</dd>
 <dt>Note</dt><dd>The benchmark&#39;s audit step shows SHOW ssl, which reflects client-to-server TLS (7.3). yuga-bench evaluates the server-to-server flags named in the remediation instead.</dd>
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/">https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/</a></div></dd>
@@ -941,7 +941,7 @@ a{color:inherit;text-decoration:none}
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>yb-tserver --use_client_to_server_encryption=false (default)</li><li>yb-tserver --allow_insecure_connections=true (default)</li><li>ysql ssl = off</li></ul></dd>
-<dt>Audit</dt><dd>SHOW ssl must be on, and the tserver must have use_client_to_server_encryption=true and allow_insecure_connections=false.</dd>
+<dt>Audit</dt><dd>SHOW ssl must be on, and the tserver must have use_client_to_server_encryption=true and allow_insecure_connections=false; ssl_min_protocol_version must be TLSv1.2 or later; certificates in certs_for_client_dir (or certs_dir) must not be expired and private keys must not be readable by group or others. ssl_ciphers is shown for review.</dd>
 <dt>Remediation</dt><dd>Start yb-tserver with --use_client_to_server_encryption=true --allow_insecure_connections=false --certs_for_client_dir=&lt;dir&gt;.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/tls-encryption/client-to-server/">https://docs.yugabyte.com/preview/secure/tls-encryption/client-to-server/</a></div></dd>
@@ -972,7 +972,7 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>yb-admin list_snapshot_schedules failed: command not found: yb-admin list_snapshot_schedules: </dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport797657979/001/opt/yb/bin/yb-admin</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport544152063/001/opt/yb/bin/yb-admin</li></ul></dd>
 <dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, and at least one snapshot must be COMPLETE.</dd>
 <dt>Remediation</dt><dd>Create a snapshot schedule for every database and keyspace (yb-admin create_snapshot_schedule &lt;interval&gt; &lt;retention&gt; ysql.&lt;db&gt;) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 

@@ -173,7 +173,16 @@ func checkSupportedVersion(ctx context.Context, env *Env, _ *bench.Check) Outcom
 	o.Evidence = ev
 	switch st.State {
 	case "supported":
-		o.State, o.Reason = bench.Pass, fmt.Sprintf("%s is a supported %s series. Confirm it is the latest maintenance release of that series.", series, st.Release.Kind)
+		running := bench.ParseVersion(version)
+		switch latest := st.Release.Latest; {
+		case latest == "":
+			o.State, o.Reason = bench.Pass, fmt.Sprintf("%s is a supported %s series. Confirm it is the latest maintenance release of that series.", series, st.Release.Kind)
+		case bench.CompareVersions(running, latest) < 0:
+			o.Expected = latest + " or later"
+			o.State, o.Reason = bench.Warn, fmt.Sprintf("%s is a supported %s series, but %s is behind its latest patch release %s (as of %s).", series, st.Release.Kind, running, latest, env.Releases.Updated)
+		default:
+			o.State, o.Reason = bench.Pass, fmt.Sprintf("%s is a supported %s series and %s is its latest patch release known to releases.yaml (updated %s).", series, st.Release.Kind, running, env.Releases.Updated)
+		}
 	case "extended":
 		o.State = bench.Fail
 		if !env.Policy.Bool("fail_on_end_of_maintenance") {

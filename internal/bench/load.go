@@ -48,6 +48,30 @@ type Release struct {
 	Released         string `yaml:"released"`
 	EndOfMaintenance string `yaml:"end_of_maintenance"`
 	EndOfLife        string `yaml:"end_of_life"`
+	// Latest is the newest patch release of the series, when known.
+	Latest string `yaml:"latest"`
+}
+
+// CompareVersions orders two dotted versions ("2025.2.9.1") numerically.
+// Missing components count as zero; a build suffix is ignored.
+func CompareVersions(a, b string) int {
+	pa, pb := versionRe.FindStringSubmatch(a), versionRe.FindStringSubmatch(b)
+	for i := 1; i <= 4; i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
 
 // Bundle is everything needed to run one benchmark.

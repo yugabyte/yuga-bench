@@ -52,6 +52,10 @@ ycql_allowed_bind_addresses: []
 ycql_default_credentials: ["cassandra:cassandra"]
 ysql_default_credentials: ["yugabyte:yugabyte"]
 
+# --- Section 7 ---------------------------------------------------------------
+# 7.2 / 7.3 warn when a TLS certificate expires within this many days.
+tls_cert_expiry_warn_days: 30
+
 # --- Section 8 ---------------------------------------------------------------
 # Databases (ysql.<name>) and keyspaces (ycql.<name>) that do not need a
 # snapshot schedule (8.1). Every other one must have its own schedule.

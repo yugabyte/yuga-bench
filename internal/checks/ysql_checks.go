@@ -25,6 +25,7 @@ func init() {
 	register("runtime_parameters", checkRuntimeParameters)
 	register("tls_client_to_server", checkTLSClient)
 	register("pgcrypto", checkPgcrypto)
+	register("password_encryption", checkPasswordEncryption)
 }
 
 // missingEscapes returns the required log_line_prefix escapes not present in
@@ -159,10 +160,31 @@ func checkAdminPrivileges(ctx context.Context, env *Env, _ *bench.Check) Outcome
 			extra = append(extra, line)
 		}
 	}
-	if len(extra) > 0 {
-		return warn(fmt.Sprintf("%d role(s) outside ysql_admin_roles hold administrative attributes; confirm each is required.", len(extra)), capList(extra, 50)...)
+	// Membership gives the same power as the attribute: a member of a
+	// superuser role can SET ROLE to it, and the server-file and
+	// server-program roles reach the operating system.
+	members, merr := env.YSQL.Query(ctx, "", `
+		SELECT m.rolname AS member, r.rolname AS granted
+		FROM pg_auth_members a
+		JOIN pg_roles r ON r.oid = a.roleid
+		JOIN pg_roles m ON m.oid = a.member
+		WHERE (r.rolsuper OR r.rolname IN ('pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files'))
+		  AND m.rolname !~ '^pg_'
+		ORDER BY 1, 2`)
+	if merr != nil {
+		ev = append(ev, "role memberships not checked: "+merr.Error())
 	}
-	return pass("Only approved roles hold administrative attributes.", capList(ev, 50)...)
+	for _, r := range members {
+		line := fmt.Sprintf("%s: member of %s", r["member"], r["granted"])
+		ev = append(ev, line)
+		if !contains(allowed, r["member"]) {
+			extra = append(extra, line)
+		}
+	}
+	if len(extra) > 0 {
+		return warn(fmt.Sprintf("%d role(s) outside ysql_admin_roles hold administrative attributes or belong to a privileged role; confirm each is required.", len(extra)), capList(extra, 50)...)
+	}
+	return pass("Only approved roles hold administrative attributes or belong to privileged roles.", capList(ev, 50)...)
 }
 
 // forEachDB runs fn for every connectable database.
@@ -344,6 +366,62 @@ func checkRLS(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	return info(fmt.Sprintf("%d table(s) use RLS; review policies against business requirements.", len(enabled)), ev...)
 }
 
+// maxHashChecks bounds the roles whose hash is tested against guesses; a
+// SCRAM verifier costs 4096 hash rounds per guess.
+const maxHashChecks = 500
+
+// authRoles returns every non-system role with its stored password hash.
+// It needs a superuser connection.
+func authRoles(ctx context.Context, env *Env) ([]collect.Row, error) {
+	if env.YSQL == nil {
+		return nil, errYSQL{env.YSQLErr}.error()
+	}
+	return env.YSQL.Query(ctx, "", `
+		SELECT rolname, COALESCE(rolpassword, '') AS pw,
+		       rolcanlogin::text AS canlogin, rolsuper::text AS super
+		FROM pg_authid
+		WHERE rolname !~ '^pg_'
+		ORDER BY rolname = 'yugabyte' DESC, rolcanlogin DESC, rolname`)
+}
+
+// 5.9
+func checkPasswordEncryption(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	v, err := env.Setting(ctx, "password_encryption")
+	if err != nil {
+		return unavailable("YSQL", err)
+	}
+	o := Outcome{Actual: v.Text, Expected: "scram-sha-256, and no password stored as MD5", Source: "ysql:password_encryption",
+		Evidence: []string{"password_encryption = " + v.Text}}
+	var problems []string
+	if !strings.EqualFold(strings.TrimSpace(v.Text), "scram-sha-256") {
+		problems = append(problems, fmt.Sprintf("password_encryption = %s, expected scram-sha-256", v.Text))
+	}
+	// The setting only governs passwords set from now on. Hashes stored
+	// before it was changed stay MD5 until each password is reset.
+	rows, err := authRoles(ctx, env)
+	if err != nil {
+		o.Evidence = append(o.Evidence, "stored password hashes not checked (pg_authid needs a superuser): "+err.Error())
+	} else {
+		var md5 []string
+		for _, r := range rows {
+			if strings.HasPrefix(r["pw"], "md5") {
+				md5 = append(md5, r["rolname"])
+			}
+		}
+		if len(md5) > 0 {
+			problems = append(problems, fmt.Sprintf("%d role(s) still have an MD5 password hash: %s", len(md5), strings.Join(capList(md5, 20), ", ")))
+		} else {
+			o.Evidence = append(o.Evidence, fmt.Sprintf("no MD5 password hash among %d role(s)", len(rows)))
+		}
+	}
+	if len(problems) > 0 {
+		o.State, o.Reason = bench.Fail, strings.Join(problems, "; ")
+		return o
+	}
+	o.State, o.Reason = bench.Pass, "password_encryption is scram-sha-256 and no stored password uses MD5."
+	return o
+}
+
 // 5.7
 func checkYSQLDefaultPassword(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	var ev, problems []string
@@ -358,20 +436,57 @@ func checkYSQLDefaultPassword(ctx context.Context, env *Env, _ *bench.Check) Out
 	}
 	checkedSomething := false
 	if env.YSQL != nil {
-		rows, err := env.YSQL.Query(ctx, "", `SELECT rolname, COALESCE(rolpassword, '') AS pw FROM pg_authid WHERE rolname = 'yugabyte'`)
+		rows, err := authRoles(ctx, env)
 		if err != nil {
 			ev = append(ev, "pg_authid not readable (connect as a superuser to inspect the stored hash): "+err.Error())
-		} else if len(rows) == 1 {
-			checkedSomething = true
-			pw := rows[0]["pw"]
-			switch {
-			case pw == "":
-				problems = append(problems, "the yugabyte role has no password set")
-			case pgauth.Matches(pw, "yugabyte", "yugabyte"):
-				problems = append(problems, "the yugabyte role's stored password hash matches the default password")
-			default:
-				ev = append(ev, "yugabyte role password hash does not match the default")
+		}
+		guesses := map[string][]string{}
+		for _, cred := range env.Policy.Strings("ysql_default_credentials") {
+			if user, pass, ok := strings.Cut(cred, ":"); ok {
+				guesses[user] = append(guesses[user], pass)
 			}
+		}
+		for i, r := range rows {
+			name, pw := r["rolname"], r["pw"]
+			if name == "yugabyte" {
+				checkedSomething = true
+				switch {
+				case pw == "":
+					problems = append(problems, "the yugabyte role has no password set")
+				case pgauth.Matches(pw, "yugabyte", "yugabyte"):
+					problems = append(problems, "the yugabyte role's stored password hash matches the default password")
+				default:
+					ev = append(ev, "yugabyte role password hash does not match the default")
+				}
+				continue
+			}
+			if !isTrue(r["canlogin"]) {
+				continue
+			}
+			if pw == "" {
+				if isTrue(r["super"]) {
+					ev = append(ev, fmt.Sprintf("login superuser %s has no password: password logins are refused, but a trust or peer HBA rule would admit it", name))
+				}
+				continue
+			}
+			if i >= maxHashChecks {
+				continue
+			}
+			// The other roles: a password equal to the role name is as
+			// guessable as the shipped default.
+			for _, guess := range append([]string{name}, guesses[name]...) {
+				if pgauth.Matches(pw, name, guess) {
+					what := "is the role name"
+					if guess != name {
+						what = "is a known default"
+					}
+					problems = append(problems, fmt.Sprintf("the password of login role %s %s", name, what))
+					break
+				}
+			}
+		}
+		if len(rows) > maxHashChecks {
+			ev = append(ev, fmt.Sprintf("only the first %d roles were tested for guessable passwords", maxHashChecks))
 		}
 	}
 	if env.Probes {
@@ -585,17 +700,24 @@ func checkHBAHost(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	if err != nil {
 		return unavailable("HBA rules", err)
 	}
-	var ev, bad, weak []string
-	hostssl := false
+	var ev, bad, weak, plain []string
+	// Rules are matched top down. A plain "host" rule also matches
+	// connections without TLS, so it lets a client skip TLS unless an
+	// earlier rule already rejects every non-TLS connection.
+	noTLSRejected := false
 	for _, r := range rules {
 		if !strings.HasPrefix(r.Type, "host") {
 			continue
 		}
 		ev = append(ev, r.String())
-		if r.Type == "hostssl" {
-			hostssl = true
+		m := strings.ToLower(r.Method)
+		if r.Type == "hostnossl" && m == "reject" && hbaAll(r.Database) && hbaAll(r.User) && hbaAnyAddress(r.Address) {
+			noTLSRejected = true
 		}
-		switch strings.ToLower(r.Method) {
+		if (r.Type == "host" || r.Type == "hostnossl") && m != "reject" && !noTLSRejected {
+			plain = append(plain, r.String())
+		}
+		switch m {
 		case "trust", "password", "ident":
 			bad = append(bad, r.String())
 		case "md5":
@@ -608,12 +730,22 @@ func checkHBAHost(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 		o.State, o.Reason = bench.Fail, "TCP rules use trust/password/ident: "+strings.Join(bad, "; ")
 	case len(weak) > 0:
 		o.State, o.Reason = bench.Warn, "TCP rules use md5 (replace with scram-sha-256): "+strings.Join(weak, "; ")
-	case !hostssl && len(ev) > 0:
-		o.State, o.Reason = bench.Warn, "No hostssl rules: TCP logins are not required to use TLS."
+	case len(plain) > 0:
+		o.State, o.Reason = bench.Warn, fmt.Sprintf("%d TCP rule(s) accept logins without TLS (use hostssl, or put a 'hostnossl all all all reject' rule first): %s", len(plain), strings.Join(plain, "; "))
 	default:
 		o.State, o.Reason = bench.Info, "TCP HBA rules use strong methods; review addresses and roles against policy."
 	}
 	return o
+}
+
+func hbaAll(s string) bool { return strings.Trim(strings.TrimSpace(s), "{}") == "all" }
+
+func hbaAnyAddress(a string) bool {
+	switch strings.TrimSpace(a) {
+	case "all", "0.0.0.0", "0.0.0.0/0", "::", "::/0":
+		return true
+	}
+	return false
 }
 
 type paramRule struct {
@@ -717,10 +849,41 @@ func checkTLSClient(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	} else {
 		ev = append(ev, "YSQL 'SHOW ssl' not checked: "+err.Error())
 	}
-	if len(problems) > 0 {
-		return fail("Client-to-server TLS is not enforced: "+strings.Join(problems, "; "), ev...)
+	if minv, err := env.Setting(ctx, "ssl_min_protocol_version"); err == nil && minv.Text != "" {
+		ev = append(ev, "ysql ssl_min_protocol_version = "+minv.Text)
+		if v := strings.ToLower(minv.Text); v == "tlsv1" || v == "tlsv1.1" {
+			problems = append(problems, "YSQL accepts "+minv.Text+" (ssl_min_protocol_version); require TLSv1.2 or later")
+		}
 	}
-	return pass("Client-to-server TLS is enabled and insecure connections are refused.", ev...)
+	if c, err := env.Setting(ctx, "ssl_ciphers"); err == nil && c.Text != "" {
+		note := ""
+		if weak := weakCipherTokens(c.Text); len(weak) > 0 {
+			note = " (allows " + strings.Join(weak, ", ") + " suites; review against policy)"
+		}
+		ev = append(ev, "ysql ssl_ciphers = "+c.Text+note)
+	}
+	if p := oldProtocols(s); p != "" {
+		problems = append(problems, "yb-tserver "+p)
+	}
+	tlsOn := len(problems) == 0
+	dir, _, _ := s.Flag("certs_for_client_dir")
+	if dir == "" {
+		dir, _, _ = s.Flag("certs_dir")
+	}
+	var warns []string
+	if tlsOn {
+		cev, cproblems, cwarns := certFindings(env, []string{dir})
+		ev, problems, warns = append(ev, cev...), append(problems, cproblems...), cwarns
+	}
+	switch {
+	case !tlsOn:
+		return fail("Client-to-server TLS is not enforced: "+strings.Join(problems, "; "), ev...)
+	case len(problems) > 0:
+		return fail("Client-to-server TLS is on, but: "+strings.Join(problems, "; "), ev...)
+	case len(warns) > 0:
+		return warn("Client-to-server TLS is on, but: "+strings.Join(warns, "; "), ev...)
+	}
+	return pass("Client-to-server TLS is enabled, insecure connections are refused and the certificates are valid.", ev...)
 }
 
 // 7.4
