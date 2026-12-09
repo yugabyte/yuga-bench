@@ -12,7 +12,8 @@ Kubernetes: a single static binary you copy to the DB node and run there.
 - Reports as **text, JSON, JUnit XML, CSV or a self-contained HTML** file;
   `--exit-code` makes it a CI/CD or compliance gate.
 - No runtime dependencies on the host: no Python, no `psql`, no libpq.
-  Linux `amd64` and `arm64`, also as `.deb`, `.rpm` and a container image.
+  Linux `amd64` and `arm64`; releases add `.deb` and `.rpm`, and `make image` builds a
+  container image.
 
 > v1 of this tool (Python, CIS YugabyteDB 2.x Benchmark v1.0.0) is in the git history
 > before this rewrite. See [docs/DESIGN.md](docs/DESIGN.md) for why it was rewritten in Go.
@@ -35,9 +36,7 @@ read local state (`/proc`, flagfiles, `/etc`, systemd, the YSQL Unix socket, `yb
 See [Scope](#scope) for why one node is enough.
 
 ```bash
-# 1. Install (pick your architecture)
-curl -LO https://github.com/yugabyte/yuga-bench/releases/latest/download/yuga-bench_linux_amd64.tar.gz
-tar xzf yuga-bench_linux_amd64.tar.gz && sudo install yuga-bench /usr/local/bin/
+# 1. Install the binary on the DB node: see "Install" below.
 
 # 2. Run as root (needed for sudoers and other users' /proc entries)
 export YB_YSQL_PASSWORD='...'          # YSQL superuser password (or rely on local trust)
@@ -46,6 +45,52 @@ sudo -E yuga-bench
 # 3. Produce an audit artefact
 sudo -E yuga-bench --format html --output /var/tmp/yuga-bench-$(hostname).html
 ```
+
+### Install
+
+**Build from source.** No release has been published yet, so this is the way to get a binary
+today. Build on any machine with Go 1.25 or newer (Linux or macOS); the DB node needs nothing
+installed.
+
+```bash
+git clone https://github.com/yugabyte/yuga-bench.git && cd yuga-bench
+make cross        # static binaries in dist/: yuga-bench_linux_amd64, yuga-bench_linux_arm64
+scp dist/yuga-bench_linux_amd64 <db-node>:/tmp/yuga-bench
+ssh <db-node> sudo install /tmp/yuga-bench /usr/local/bin/yuga-bench
+```
+
+Use `yuga-bench_linux_arm64` for an ARM node (`uname -m` prints `aarch64`). `make cross` also
+builds [yuga-hardening](yuga-hardening/README.md) for both architectures.
+
+**From a release.** Once the first `v*` tag is published, each release has the binaries as
+`.tar.gz`, `.deb` and `.rpm` with a `checksums.txt`:
+
+```bash
+curl -fLO https://github.com/yugabyte/yuga-bench/releases/latest/download/yuga-bench_linux_amd64.tar.gz
+tar xzf yuga-bench_linux_amd64.tar.gz && sudo install yuga-bench /usr/local/bin/
+```
+
+`-f` makes curl fail when there is no such release, instead of saving the error page as the
+archive.
+
+### Try it without a cluster
+
+To see a report before touching a real node, run a single-node YugabyteDB container and audit
+it. This works on Linux and macOS with Docker or Podman (replace `docker` with `podman`). On
+an Apple Silicon Mac the container is ARM, so copy the `arm64` binary.
+
+```bash
+make cross
+docker run -d --name yb yugabytedb/yugabyte:latest bin/yugabyted start --background=false
+# wait about a minute for YSQL and YCQL to come up, then:
+docker cp dist/yuga-bench_linux_arm64 yb:/tmp/yuga-bench      # or _amd64
+docker exec yb /tmp/yuga-bench -v
+docker exec yb /tmp/yuga-bench --format html --output /tmp/report.html
+docker cp yb:/tmp/report.html report.html
+```
+
+A default install is not hardened, so expect roughly as many `FAIL` as `PASS`. The profiles in
+`test/e2e/profiles/default/` record the result CI expects for each release family.
 
 yuga-bench finds `yb-master` / `yb-tserver` processes itself, parses their command line and
 `--flagfile`, and derives every endpoint from the flags (web UI, YSQL bind address and Unix
@@ -201,11 +246,13 @@ yuga-bench does not compare nodes.
 
 ## Running in a container
 
-Host filesystem mounted read-only, on the DB node:
+The image is not published to a registry; build it with `make image`, which tags it
+`yugabyte/yuga-bench:<version>` (set `IMAGE` or `VERSION` to change that). Then, with the host
+filesystem mounted read-only, on the DB node:
 
 ```bash
 docker run --rm --net=host --pid=host -u 0 -v /:/host:ro \
-  -e YB_YSQL_PASSWORD yugabyte/yuga-bench --host-root /host
+  -e YB_YSQL_PASSWORD yugabyte/yuga-bench:<version> --host-root /host
 ```
 
 Commands such as `timedatectl` and `yb-admin` only run when yuga-bench runs in the host
