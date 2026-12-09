@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"github.com/yugabyte/yuga-bench/internal/bench"
@@ -220,12 +221,16 @@ func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 		return warn("could not parse list_snapshot_schedules output: "+err.Error(), append(ev, firstLine(out))...)
 	}
 	active := 0
+	covered := map[string]bool{}
 	for _, s := range sched.Schedules {
 		state := "active"
 		if s.Options.Delete != "" {
 			state = "deleting"
 		} else {
 			active++
+			for _, f := range strings.FieldsFunc(s.Options.Filter, func(r rune) bool { return r == ',' || r == ' ' }) {
+				covered[strings.ToLower(f)] = true
+			}
 		}
 		ev = append(ev, fmt.Sprintf("schedule %s %s every %s, retention %s, %d snapshot(s), %s",
 			s.ID, s.Options.Filter, s.Options.Interval, s.Options.Retention, len(s.Snapshots), state))
@@ -250,6 +255,38 @@ func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	if active == 0 {
 		problems = append(problems, "no active snapshot schedule")
 	}
+	// Every database and keyspace needs its own schedule: one schedule on
+	// one database says nothing about the others.
+	var uncovered []string
+	coverageErr := ""
+	if out, err := env.Node.Runner.Run(ctx, ybAdmin, append(args, "list_namespaces")...); err != nil {
+		coverageErr = fmt.Sprintf("yb-admin list_namespaces failed: %v", err)
+	} else if all := userNamespaces(string(out)); len(all) == 0 {
+		coverageErr = "yb-admin list_namespaces listed no user namespaces"
+	} else {
+		exempt := env.Policy.Strings("backup_exempt_namespaces")
+		var have, skipped []string
+		for _, ns := range all {
+			switch {
+			case covered[strings.ToLower(ns)]:
+				have = append(have, ns)
+			case contains(exempt, ns):
+				skipped = append(skipped, ns)
+			default:
+				uncovered = append(uncovered, ns)
+			}
+		}
+		ev = append(ev, fmt.Sprintf("namespaces with a schedule: %s", orDash(strings.Join(have, ", "))))
+		if len(skipped) > 0 {
+			ev = append(ev, "exempt by policy (backup_exempt_namespaces): "+strings.Join(skipped, ", "))
+		}
+		if len(uncovered) > 0 {
+			ev = append(ev, "namespaces without a schedule: "+strings.Join(uncovered, ", "))
+		}
+	}
+	if active > 0 && len(uncovered) > 0 {
+		problems = append(problems, fmt.Sprintf("%d namespace(s) have no snapshot schedule: %s", len(uncovered), strings.Join(capList(uncovered, 20), ", ")))
+	}
 	if complete == 0 {
 		problems = append(problems, "no COMPLETE snapshot")
 	}
@@ -259,7 +296,43 @@ func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	if len(problems) > 0 {
 		return fail(strings.Join(problems, "; ")+". If backups are taken by YugabyteDB Anywhere or another tool, record an exception.", ev...)
 	}
-	return pass("Snapshot schedules exist and recent snapshots completed. Test restores regularly.", ev...)
+	if coverageErr != "" {
+		return warn("Snapshot schedules exist, but which databases they cover could not be confirmed: "+coverageErr, ev...)
+	}
+	return pass("Every database and keyspace has a snapshot schedule and snapshots completed. Test restores regularly.", ev...)
+}
+
+// userNamespaces parses "yb-admin list_namespaces" and returns the running
+// user namespaces as "ysql.<db>" / "ycql.<keyspace>", the form snapshot
+// schedule filters use. System namespaces are left out.
+func userNamespaces(out string) []string {
+	var res []string
+	user := false
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(l, "User Namespaces"):
+			user = true
+			continue
+		case strings.HasPrefix(l, "System Namespaces"):
+			user = false
+			continue
+		}
+		f := strings.Fields(l)
+		if !user || len(f) < 3 {
+			continue
+		}
+		lang := strings.ToLower(f[2])
+		if lang != "ysql" && lang != "ycql" {
+			continue
+		}
+		if len(f) >= 4 && f[3] != "RUNNING" {
+			continue
+		}
+		res = append(res, lang+"."+f[0])
+	}
+	sort.Strings(res)
+	return res
 }
 
 func jsonPart(out []byte) []byte {

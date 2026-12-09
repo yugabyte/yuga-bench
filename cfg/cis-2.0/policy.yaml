@@ -51,3 +51,8 @@ ycql_allowed_bind_addresses: []
 # Default credentials tried by 5.2 / 5.7 (--no-probes disables the attempts).
 ycql_default_credentials: ["cassandra:cassandra"]
 ysql_default_credentials: ["yugabyte:yugabyte"]
+
+# --- Section 8 ---------------------------------------------------------------
+# Databases (ysql.<name>) and keyspaces (ycql.<name>) that do not need a
+# snapshot schedule (8.1). Every other one must have its own schedule.
+backup_exempt_namespaces: [ysql.postgres, ysql.system_platform, ysql.template0, ysql.template1]

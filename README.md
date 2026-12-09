@@ -340,7 +340,10 @@ records it in the report's *Note* field.
 - **4.3** — functions owned by extensions are excluded; approved functions go in
   `security_definer_allowlist`.
 - **8.1** — only snapshot schedules visible through `yb-admin` are evaluated. Backups taken by
-  YugabyteDB Anywhere to external storage need a documented exception.
+  YugabyteDB Anywhere to external storage need a documented exception. Every database and YCQL
+  keyspace must have its own schedule; one schedule does not cover the rest of the cluster.
+  `postgres`, `system_platform` and the templates are exempt by default (policy key
+  `backup_exempt_namespaces`).
 
 ## Development
 

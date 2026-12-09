@@ -673,7 +673,7 @@ groups:
         targets: [node]
         audit:
           builtin: backups
-          description: Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.
-        remediation: Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.
+          description: Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, and at least one snapshot must be COMPLETE.
+        remediation: Create a snapshot schedule for every database and keyspace (yb-admin create_snapshot_schedule <interval> <retention> ysql.<db>) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.
         references:
           - https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/

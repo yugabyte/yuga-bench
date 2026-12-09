@@ -124,7 +124,7 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>Verify the installed package was downloaded from software.yugabyte.com and its checksum matched the published .sha file.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport3695525223/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport3695525223/001/opt/yb/bin/yb-tserver</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport797657979/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport797657979/001/opt/yb/bin/yb-tserver</li></ul></dd>
 <dt>Audit</dt><dd>Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.</dd>
 <dt>Remediation</dt><dd>Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.</dd>
 
@@ -972,9 +972,9 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>yb-admin list_snapshot_schedules failed: command not found: yb-admin list_snapshot_schedules: </dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport3695525223/001/opt/yb/bin/yb-admin</li></ul></dd>
-<dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.</dd>
-<dt>Remediation</dt><dd>Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport797657979/001/opt/yb/bin/yb-admin</li></ul></dd>
+<dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, and at least one snapshot must be COMPLETE.</dd>
+<dt>Remediation</dt><dd>Create a snapshot schedule for every database and keyspace (yb-admin create_snapshot_schedule &lt;interval&gt; &lt;retention&gt; ysql.&lt;db&gt;) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/">https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/</a></div></dd>
 </dl></div>

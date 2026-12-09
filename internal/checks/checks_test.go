@@ -206,6 +206,7 @@ func hardened() *scenario {
 			"timedatectl --value":              "yes\n",
 			"yb-admin list_snapshot_schedules": `{"schedules":[{"id":"6eaaa4fb-397f-41e2-a8fe-a93e0c9f5256","options":{"filter":"ysql.app","interval":"1440 min","retention":"10080 min"},"snapshots":[{"id":"x","snapshot_time":"t"}]}]}`,
 			"yb-admin list_snapshots":          "Snapshot UUID                    \tState     \tCreation Time\n0d4b4935-2c95-4523-95ab-9ead1e95e794 \tCOMPLETE \t2026-11-29 00:20:38\n",
+			"yb-admin list_namespaces":         namespacesOut,
 		},
 	}
 }
@@ -431,5 +432,67 @@ hostssl all  all   0.0.0.0/0  scram-sha-256  # trailing
 `)
 	if len(rules) != 3 || rules[1].Address != "10.0.0.0/255.0.0.0" || rules[1].Method != "md5" || rules[2].Method != "scram-sha-256" {
 		t.Fatalf("%+v", rules)
+	}
+}
+
+const namespacesOut = `name | UUID | language | state | colocated
+
+User Namespaces:
+postgres 00000005000030008000000000000000 ysql RUNNING false
+template0 00000004000030008000000000000000 ysql RUNNING false
+system_platform 00003562000030008000000000000000 ysql RUNNING false
+template1 00000001000030008000000000000000 ysql RUNNING false
+app 00004000000030008000000000000000 ysql RUNNING false
+old 00004001000030008000000000000000 ysql DELETED false
+
+System Namespaces:
+system_auth 00000000000000000000000000000003 ycql RUNNING false
+system 00000000000000000000000000000001 ycql RUNNING false
+`
+
+func TestUserNamespaces(t *testing.T) {
+	got := strings.Join(userNamespaces(namespacesOut), " ")
+	want := "ysql.app ysql.postgres ysql.system_platform ysql.template0 ysql.template1"
+	if got != want {
+		t.Errorf("userNamespaces = %q, want %q", got, want)
+	}
+}
+
+// 8.1 must not pass on the strength of one schedule when other databases
+// and keyspaces have none.
+func TestBackupCoverage(t *testing.T) {
+	run := func(s *scenario, policy map[string]any) bench.Result {
+		env := s.env(t)
+		for k, v := range policy {
+			env.Policy[k] = v
+		}
+		return runAll(t, env)["8.1"]
+	}
+
+	if r := run(hardened(), nil); r.State != bench.Pass {
+		t.Errorf("all databases covered: got %s (%s), want PASS", r.State, r.Reason)
+	}
+
+	s := hardened()
+	s.runner["yb-admin list_namespaces"] = namespacesOut +
+		"\nUser Namespaces:\norders 00004002000030008000000000000000 ysql RUNNING false\nevents 00004003000030008000000000000000 ycql RUNNING false\n"
+	r := run(s, nil)
+	if r.State != bench.Fail || !strings.Contains(r.Reason, "ysql.orders") || !strings.Contains(r.Reason, "ycql.events") {
+		t.Errorf("uncovered namespaces: got %s (%s), want FAIL naming ysql.orders and ycql.events", r.State, r.Reason)
+	}
+	if strings.Contains(r.Reason, "ysql.postgres") {
+		t.Errorf("exempt namespace reported as uncovered: %s", r.Reason)
+	}
+
+	// The exemption list is policy: clearing it makes postgres count.
+	if r := run(hardened(), map[string]any{"backup_exempt_namespaces": []any{}}); r.State != bench.Fail || !strings.Contains(r.Reason, "ysql.postgres") {
+		t.Errorf("no exemptions: got %s (%s), want FAIL naming ysql.postgres", r.State, r.Reason)
+	}
+
+	// Coverage that cannot be read is not a pass.
+	s = hardened()
+	delete(s.runner, "yb-admin list_namespaces")
+	if r := run(s, nil); r.State != bench.Warn {
+		t.Errorf("list_namespaces unavailable: got %s (%s), want WARN", r.State, r.Reason)
 	}
 }

@@ -34,7 +34,7 @@ sudo bash -c 'set -a; . /home/yugabyte/var/hardening/credentials.env; set +a
 | `flags` | 3.1.x, 3.2, 3.3, 5.1, 5.6, 5.8, 5.9, 6.2, 7.1–7.3 | Write `master.hardening.flags` and `tserver.hardening.flags`: auth, YCQL audit, node-to-node and client TLS, `allow_insecure_connections=false`, `ysql_auth_method=scram-sha-256`, HBA `hostssl … scram-sha-256` and `hostnossl … reject`, and every 3.1.x logging setting plus pgAudit in `ysql_pg_conf_csv`. |
 | `ownership` | 1.6 | Give the OS user ownership of the data and state directories, and of `<install>/openssl-config`, which yugabyted's `post_install.sh` writes on every start (yugabyted). |
 | `restart` | 1.2, 1.6, 2.1 | yugabyted: `yugabyted start --secure --background false`, passing the flagfiles. With systemd, it installs and enables `/etc/systemd/system/yugabyted.service` (`User=yugabyte`, `UMask=0077`, passwords in a 0600 `EnvironmentFile`); without systemd it starts a detached session with umask 077. It then waits until YSQL and YCQL answer. Other deployments: you restart. |
-| `snapshots` | 8.1 | A snapshot schedule per YSQL database (daily, kept 7 days) and a wait for the first COMPLETE snapshot. |
+| `snapshots` | 8.1 | A snapshot schedule per YSQL database except `postgres`, `system_platform` and the templates, which yuga-bench exempts by default (daily, kept 7 days) and a wait for the first COMPLETE snapshot. |
 | `bench-policy` | 5.3, 5.5 | Write `yuga-bench-policy.yaml`, which lists the approved YCQL superuser and bind address. |
 
 Skip any step with `--skip step1,step2`. Re-running `apply` is safe: existing users, certificates,
