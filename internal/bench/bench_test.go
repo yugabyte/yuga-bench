@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -208,5 +209,29 @@ not_a_key: 1                        # left for Merge to reject
 	}
 	if o := def.Overrides(Policy{}); len(o) != 0 {
 		t.Errorf("empty policy file gives overrides %+v", o)
+	}
+}
+
+// The checks beyond the benchmark load from their own file and never share
+// an id with a CIS recommendation.
+func TestExtrasLoad(t *testing.T) {
+	c, err := LoadConfig(cfg.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Load(cfg.FS, c, "cis-2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Extras == nil || len(b.Extras.AllChecks()) != 3 {
+		t.Fatalf("extras = %+v", b.Extras)
+	}
+	if n := len(b.Controls.AllChecks()); n != 54 {
+		t.Errorf("extras changed the benchmark: %d CIS checks", n)
+	}
+	for _, x := range b.Extras.AllChecks() {
+		if !strings.HasPrefix(x.ID, "X.") {
+			t.Errorf("check %s beyond the benchmark does not use the X group", x.ID)
+		}
 	}
 }

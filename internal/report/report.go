@@ -93,6 +93,22 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 			}
 		}
 	}
+	group = ""
+	for _, res := range r.Extras {
+		if res.Group != group {
+			group = res.Group
+			fmt.Fprintf(w, "\n%s %s %s\n", tag(bench.Info, o.Color), res.Group, res.GroupText)
+		}
+		fmt.Fprintf(w, "%s %s %s%s\n", tag(res.State, o.Color), res.ID, res.Text, manualSuffix(res))
+		if (res.State != bench.Pass || o.Verbose) && res.Reason != "" {
+			fmt.Fprintf(w, "       %s\n", res.Reason)
+		}
+		if o.Verbose {
+			for _, e := range res.Evidence {
+				fmt.Fprintf(w, "         - %s\n", e)
+			}
+		}
+	}
 	if c := r.Comparison; c != nil {
 		b := c.Baseline
 		fmt.Fprintf(w, "\n== Changes since %s ==\n", b.StartedAt.UTC().Format("2006-01-02 15:04 MST"))
@@ -108,7 +124,7 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 	}
 	if !o.NoRemediations {
 		var rem []bench.Result
-		for _, res := range r.Results {
+		for _, res := range append(append([]bench.Result{}, r.Results...), r.Extras...) {
 			if (res.State == bench.Fail || res.State == bench.Warn) && res.Remediation != "" {
 				rem = append(rem, res)
 			}
@@ -132,6 +148,12 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 		a, m := t.Automated, t.Manual
 		fmt.Fprintf(w, "  Automated controls: %d of %d PASS (%d FAIL, %d WARN)\n", a.Pass, a.Assessed(), a.Fail, a.Review())
 		fmt.Fprintf(w, "  Manual controls, not in the score: %d PASS, %d FAIL, %d to review\n", m.Pass, m.Fail, m.Review())
+		if d := t.Decided; d.Pass+d.Fail > 0 {
+			fmt.Fprintf(w, "Every control with a verdict, automated and manual: %d of %d PASS (%.1f%%)\n", d.Pass, d.Pass+d.Fail, d.Score)
+		}
+		if x := t.Extras; x != nil {
+			fmt.Fprintf(w, "Beyond CIS, in neither number: %d PASS, %d FAIL, %d to review\n", x.Pass, x.Fail, x.Review())
+		}
 		if len(t.Profiles) > 1 {
 			fmt.Fprintf(w, "\n== By CIS profile ==\n")
 			for _, p := range t.Profiles {

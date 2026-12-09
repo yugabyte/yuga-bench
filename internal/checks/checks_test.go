@@ -176,6 +176,8 @@ type scenario struct {
 	underRep     string        // JSON list items for under_replicated_tablets
 	certExpires  time.Duration // certificate lifetime left at audit time; 0 = one year
 	keyMode      os.FileMode   // private key mode; 0 = 0600
+	dataMode     os.FileMode   // mode of the data directory; 0 = 0700
+	ybDataMode   os.FileMode   // mode of yb-data inside it; 0 = 0755
 }
 
 func hardened() *scenario {
@@ -239,6 +241,7 @@ func hardened() *scenario {
 			"yb-admin list_snapshot_schedules": `{"schedules":[{"id":"6eaaa4fb-397f-41e2-a8fe-a93e0c9f5256","options":{"filter":"ysql.app","interval":"1440 min","retention":"10080 min"},"snapshots":[{"id":"x","snapshot_time":"t"}]}]}`,
 			"yb-admin list_snapshots":          "Snapshot UUID                    \tState     \tCreation Time\n0d4b4935-2c95-4523-95ab-9ead1e95e794 \tCOMPLETE \t2026-11-29 00:20:38\n",
 			"yb-admin list_namespaces":         namespacesOut,
+			"yb-admin is_encryption_enabled":   "Encryption status: ENABLED with key id 6fdb2a35\n",
 		},
 	}
 }
@@ -307,6 +310,24 @@ func (s *scenario) env(t *testing.T) *Env {
 	}
 	if err := os.Chmod(key, mode); err != nil {
 		t.Fatal(err)
+	}
+
+	dataMode, ybDataMode := s.dataMode, s.ybDataMode
+	if dataMode == 0 {
+		dataMode = 0o700
+	}
+	if ybDataMode == 0 {
+		ybDataMode = 0o755
+	}
+	for dir, m := range map[string]os.FileMode{"/mnt/d0/yb-data": ybDataMode, "/mnt/d0": dataMode} {
+		full := filepath.Join(root, dir)
+		if err := os.MkdirAll(full, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(full, m); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(full, 0o755) })
 	}
 
 	dead := s.deadNodes
@@ -669,4 +690,87 @@ func TestBehindLatestPatchWarns15(t *testing.T) {
 	if bench.CompareVersions("2025.2.10.0", "2025.2.9.1") <= 0 || bench.CompareVersions("2025.2.9.1-b3", "2025.2.9.1") != 0 {
 		t.Error("CompareVersions orders versions as text or counts the build suffix")
 	}
+}
+
+// ---- checks beyond the benchmark --------------------------------------------
+
+func extras(t *testing.T, s *scenario) map[string]bench.Result {
+	t.Helper()
+	// The fixture's data directory belongs to whoever runs the tests.
+	s.uid = os.Getuid()
+	env := s.env(t)
+	c, err := bench.LoadConfig(cfg.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := bench.Load(cfg.FS, c, "cis-2.0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Extras == nil {
+		t.Fatal("cis-2.0 has no checks beyond the benchmark")
+	}
+	if err := Validate(b.Extras); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bench.Result{}
+	// A Level 1 run still gets them: the profile level is a CIS notion.
+	for _, r := range RunExtras(context.Background(), env, b.Extras, Filter{Level: 1}) {
+		if !r.Extra || r.Scored {
+			t.Errorf("%s: Extra=%t Scored=%t, want true and false", r.ID, r.Extra, r.Scored)
+		}
+		out[r.ID] = r
+	}
+	if len(out) != 3 {
+		t.Fatalf("expected 3 checks beyond the benchmark, got %d", len(out))
+	}
+	return out
+}
+
+func TestWebUIExposure(t *testing.T) {
+	// No webserver flags: the server default is every interface, no login.
+	wantState(t, "default binding", extras(t, hardened())["X.1"], bench.Warn, "yb-master on 0.0.0.0:7000")
+
+	s := hardened()
+	s.tserverFlags["webserver_interface"], s.masterFlags["webserver_interface"] = "127.0.0.1", "127.0.0.1"
+	wantState(t, "loopback", extras(t, s)["X.1"], bench.Pass, "")
+
+	s = hardened()
+	for _, f := range []map[string]string{s.tserverFlags, s.masterFlags} {
+		f["webserver_interface"], f["webserver_password_file"] = "10.0.0.5", "/opt/yb/htpasswd"
+	}
+	wantState(t, "password over plain HTTP", extras(t, s)["X.1"], bench.Warn, "plain HTTP")
+
+	for _, f := range []map[string]string{s.tserverFlags, s.masterFlags} {
+		f["webserver_certificate_file"] = "/opt/yb/certs/node.10.0.0.5.crt"
+	}
+	wantState(t, "password over TLS", extras(t, s)["X.1"], bench.Pass, "")
+}
+
+func TestEncryptionAtRest(t *testing.T) {
+	wantState(t, "enabled", extras(t, hardened())["X.2"], bench.Pass, "enabled")
+
+	s := hardened()
+	s.runner["yb-admin is_encryption_enabled"] = "Encryption status: DISABLED\n"
+	wantState(t, "disabled", extras(t, s)["X.2"], bench.Warn, "encryption at rest is off")
+
+	s = hardened()
+	delete(s.runner, "yb-admin is_encryption_enabled")
+	wantState(t, "yb-admin fails", extras(t, s)["X.2"], bench.Warn, "failed")
+}
+
+func TestDataDirPermissions(t *testing.T) {
+	wantState(t, "closed top directory", extras(t, hardened())["X.3"], bench.Pass, "")
+
+	s := hardened()
+	s.dataMode = 0o755
+	wantState(t, "open top directory and open yb-data", extras(t, s)["X.3"], bench.Fail, "yb-data is mode 0755")
+
+	s = hardened()
+	s.dataMode, s.ybDataMode = 0o755, 0o750
+	wantState(t, "open top directory, closed yb-data", extras(t, s)["X.3"], bench.Pass, "")
+
+	s = hardened()
+	s.tserverFlags["fs_data_dirs"] = "/mnt/missing"
+	wantState(t, "missing directory", extras(t, s)["X.3"], bench.Warn, "could not be read")
 }

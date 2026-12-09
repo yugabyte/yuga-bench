@@ -1,0 +1,48 @@
+# Checks beyond CIS YugabyteDB Benchmark v2.0.0.
+#
+# The benchmark has no recommendation for these, so they are reported in
+# their own group and never count towards the CIS totals, the compliance
+# score, the profiles or the exit code. Turn them off with --no-extras.
+# The schema is the same as controls.yaml.
+id: cis-2.0-extras
+version: "2.0.0"
+title: Beyond the CIS benchmark
+description: Risks the CIS benchmark has no recommendation for. Not part of the CIS score.
+
+groups:
+  - id: "X"
+    text: Beyond the CIS benchmark (not in the CIS score)
+    checks:
+      - id: "X.1"
+        text: Ensure the server web UIs are not open to the network
+        type: manual
+        level: 1
+        targets: [node]
+        audit:
+          builtin: web_ui_exposure
+          description: Read webserver_interface, webserver_port, webserver_password_file and webserver_certificate_file of every local yb-master and yb-tserver. A web UI bound to a non-loopback address with no password answers anyone who can reach the port, over plain HTTP, even when TLS is on for the database. It shows flags, tables, tablets and logs.
+        remediation: Restrict the web ports (7000, 9000, 12000, 13000, 15433) to the monitoring and admin hosts with a firewall or security group, or bind them to a management interface (--webserver_interface). Where it fits your monitoring, also set --webserver_password_file and --webserver_certificate_file.
+        notes: yuga-bench cannot see firewalls or security groups, so an exposed binding is a WARN for you to confirm, not a FAIL.
+
+      - id: "X.2"
+        text: Ensure data is encrypted at rest
+        type: manual
+        level: 1
+        targets: [node]
+        audit:
+          builtin: encryption_at_rest
+          description: Run yb-admin is_encryption_enabled. CIS 7.4 only asks about pgcrypto; this reports whether cluster-wide encryption at rest is on.
+        remediation: Enable encryption at rest (yb-admin add_universe_key_to_all_masters, rotate_universe_key_in_memory; or through YugabyteDB Anywhere with a KMS), or confirm that the data volumes are encrypted by the platform.
+        notes: Volume encryption by the operating system or the cloud provider is not visible to yuga-bench, so "off" is a WARN for you to confirm.
+        references:
+          - https://docs.yugabyte.com/preview/secure/encryption-at-rest/
+
+      - id: "X.3"
+        text: Ensure data and WAL directories are not accessible to other OS users
+        type: automated
+        level: 1
+        targets: [node]
+        audit:
+          builtin: data_dir_permissions
+          description: For every directory in fs_data_dirs and fs_wal_dirs, the directory itself, or yb-data and pg_data inside it, must give no access to "others" and must belong to the account that runs the servers. CIS 2.1 only checks the umask, which does not change files that already exist.
+        remediation: chmod o-rwx <data dir> for every directory in fs_data_dirs and fs_wal_dirs, and chown them to the YugabyteDB OS user.

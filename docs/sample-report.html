@@ -26,8 +26,8 @@ summary::-webkit-details-marker{display:none}.id{font-family:ui-monospace,Menlo,
 code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin:2px 0}
 .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px}
 .filters{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap}.filters label{cursor:pointer;user-select:none}
-.manual{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
-.manual.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
+.manual,.note{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
+.manual.bad,.note.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
 summary{flex-wrap:wrap}summary span{min-width:0;overflow-wrap:anywhere}
 .cmp{background:var(--card);border-left:3px solid var(--pass);padding:8px 12px;margin:12px 0}
 .cmp.bad{border-left-color:var(--fail)}.cmp .base{color:var(--muted);font-size:12.5px;margin-top:4px}
@@ -88,6 +88,14 @@ a{color:inherit;text-decoration:none}
 3 pass, <span style="color:var(--fail);font-weight:600">10 fail</span>, 11 to review.
 <div>Failing: <span class="tag" title="Ensure a separate user and group exist for YugabyteDB">1.4</span> <span class="tag" title="Ensure the file permissions mask is correct">2.1</span> <span class="tag" title="Ensure that auditing is enabled for YCQL">3.3</span> <span class="tag" title="Ensure excessive DML privileges are revoked">4.4</span> <span class="tag" title="Ensure that the default password changed for the cassandra role">5.2</span> <span class="tag" title="Ensure the cassandra and superuser roles are separate">5.3</span> <span class="tag" title="Ensure the default password is changed for the yugabyte superuser">5.7</span> <span class="tag" title="Ensure HBA configuration prohibits weak authentication methods">5.8</span> <span class="tag" title="Ensure login via &#34;host&#34; TCP/IP Socket is configured correctly">6.2</span> <span class="tag" title="Ensure security-relevant runtime GFlags are configured correctly">7.1</span> </div>
 </div>
+<div class="note bad">
+<b>Every control with a verdict, automated and manual: 34.9%.</b>
+15 of 43 pass. This is not the CIS score; it also counts the manual controls yuga-bench could decide.
+</div>
+<div class="note">
+<b>Beyond the CIS benchmark, in neither number.</b>
+0 pass, <span>0 fail</span>, 3 to review. See group X at the end.
+</div>
 
 
 <div class="scroll"><table class="profiles">
@@ -116,6 +124,7 @@ a{color:inherit;text-decoration:none}
 
 
 
+
 <h2 data-group="1">1 Installation and Patches<small>4 fail · 2 warn · 1 info</small></h2>
 <details class="row" data-state="info" data-group="1">
 <summary><span class="state info">INFO</span><span class="id">1.1</span><span>Ensure packages are obtained from authorized repositories</span>
@@ -124,7 +133,7 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>Verify the installed package was downloaded from software.yugabyte.com and its checksum matched the published .sha file.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport544152063/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport544152063/001/opt/yb/bin/yb-tserver</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport3223831034/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport3223831034/001/opt/yb/bin/yb-tserver</li></ul></dd>
 <dt>Audit</dt><dd>Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.</dd>
 <dt>Remediation</dt><dd>Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.</dd>
 
@@ -972,11 +981,59 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>yb-admin list_snapshot_schedules failed: command not found: yb-admin list_snapshot_schedules: </dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport544152063/001/opt/yb/bin/yb-admin</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport3223831034/001/opt/yb/bin/yb-admin</li></ul></dd>
 <dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, and at least one snapshot must be COMPLETE.</dd>
 <dt>Remediation</dt><dd>Create a snapshot schedule for every database and keyspace (yb-admin create_snapshot_schedule &lt;interval&gt; &lt;retention&gt; ysql.&lt;db&gt;) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/">https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/</a></div></dd>
+</dl></div>
+</details>
+
+<h2 data-group="X">X Beyond the CIS benchmark (not in the CIS score)<small>3 warn</small></h2>
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.1</span><span>Ensure the server web UIs are not open to the network</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>Web UI without a login, reachable from the network: yb-master on 0.0.0.0:7000, yb-tserver on 0.0.0.0:9000. It shows flags, tables and logs to anyone who can reach the port. Confirm a firewall restricts these ports.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-master web UI on 0.0.0.0:7000: password file not set, TLS certificate not set</li><li>yb-tserver web UI on 0.0.0.0:9000: password file not set, TLS certificate not set</li></ul></dd>
+<dt>Audit</dt><dd>Read webserver_interface, webserver_port, webserver_password_file and webserver_certificate_file of every local yb-master and yb-tserver. A web UI bound to a non-loopback address with no password answers anyone who can reach the port, over plain HTTP, even when TLS is on for the database. It shows flags, tables, tablets and logs.</dd>
+<dt>Remediation</dt><dd>Restrict the web ports (7000, 9000, 12000, 13000, 15433) to the monitoring and admin hosts with a firewall or security group, or bind them to a management interface (--webserver_interface). Where it fits your monitoring, also set --webserver_password_file and --webserver_certificate_file.</dd>
+<dt>Note</dt><dd>yuga-bench cannot see firewalls or security groups, so an exposed binding is a WARN for you to confirm, not a FAIL.</dd>
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.2</span><span>Ensure data is encrypted at rest</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>yb-admin is_encryption_enabled failed: command not found: yb-admin is_encryption_enabled: </dd>
+
+
+
+<dt>Audit</dt><dd>Run yb-admin is_encryption_enabled. CIS 7.4 only asks about pgcrypto; this reports whether cluster-wide encryption at rest is on.</dd>
+<dt>Remediation</dt><dd>Enable encryption at rest (yb-admin add_universe_key_to_all_masters, rotate_universe_key_in_memory; or through YugabyteDB Anywhere with a KMS), or confirm that the data volumes are encrypted by the platform.</dd>
+<dt>Note</dt><dd>Volume encryption by the operating system or the cloud provider is not visible to yuga-bench, so &#34;off&#34; is a WARN for you to confirm.</dd>
+<dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/encryption-at-rest/">https://docs.yugabyte.com/preview/secure/encryption-at-rest/</a></div></dd>
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.3</span><span>Ensure data and WAL directories are not accessible to other OS users</span>
+<span class="tag">Beyond CIS</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>fs_data_dirs is not known for the servers on this node</dd>
+<dt>Expected</dt><dd><code>no access for other OS users; owned by the server account</code></dd>
+
+
+<dt>Audit</dt><dd>For every directory in fs_data_dirs and fs_wal_dirs, the directory itself, or yb-data and pg_data inside it, must give no access to &#34;others&#34; and must belong to the account that runs the servers. CIS 2.1 only checks the umask, which does not change files that already exist.</dd>
+<dt>Remediation</dt><dd>chmod o-rwx &lt;data dir&gt; for every directory in fs_data_dirs and fs_wal_dirs, and chown them to the YugabyteDB OS user.</dd>
+
+
 </dl></div>
 </details>
 

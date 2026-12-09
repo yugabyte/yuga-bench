@@ -130,9 +130,14 @@ lists the manual controls that fail:
 Automated (scored) compliance: 60.0%
   Automated controls: 18 of 30 PASS (12 FAIL, 0 WARN)
   Manual controls, not in the score: 5 PASS, 11 FAIL, 8 to review
+Every control with a verdict, automated and manual: 23 of 46 PASS (50.0%)
 ```
 
-JSON has the same counts as `totals.automated` and `totals.manual`.
+The last line is a second number, not a CIS one: of every control that ended in `PASS` or
+`FAIL`, automated or manual, the share that passed. A default password that still works lowers
+it, and does not lower the CIS score.
+
+JSON has the same counts as `totals.automated`, `totals.manual` and `totals.decided`.
 
 A Level 2 run (the default) also reports the Level 1 profile on its own, so one report answers
 both. Profiles are cumulative, as in the benchmark: Level 2 includes every Level 1 control.
@@ -159,6 +164,7 @@ The text and HTML reports show this breakdown; JSON has it as `totals.profiles`.
 --config-dir DIR          use edited benchmark definitions without rebuilding
 --host-root /host         read a host filesystem mounted into a container
 --no-probes               no default-credential login attempts
+--no-extras               leave out the checks beyond the CIS benchmark (group X)
 --skip-ysql / --skip-ycql
 ```
 
@@ -363,6 +369,28 @@ records it in the report's *Note* field.
   `postgres`, `system_platform` and the templates are exempt by default (policy key
   `backup_exempt_namespaces`).
 
+## Beyond the CIS benchmark (group X)
+
+The benchmark has no recommendation for some risks that matter on a real node. yuga-bench
+checks three of them in a group of their own, `X`, defined in
+[cfg/cis-2.0/extras.yaml](cfg/cis-2.0/extras.yaml):
+
+| ID | Type | What it checks |
+|---|---|---|
+| X.1 | manual | The yb-master and yb-tserver web UIs are not open to the network. They serve plain HTTP with no login unless configured otherwise, even when TLS is on for the database. A firewall is invisible to yuga-bench, so an open binding is a `WARN` to confirm. |
+| X.2 | manual | Cluster-wide encryption at rest (`yb-admin is_encryption_enabled`). Volume encryption by the platform is invisible to yuga-bench, so "off" is a `WARN` to confirm. |
+| X.3 | automated | Data and WAL directories give no access to other OS users. CIS 2.1 checks the umask, which does not change files written before it was tightened. |
+
+These checks are kept apart from the benchmark on purpose:
+
+- They are not in the CIS totals, the compliance score, the profiles, or the second number
+  above, and they never trigger `--exit-code`.
+- JSON lists them under `extras`, with counts in `totals.extras`; `results` stays the 54 CIS
+  recommendations. The text and HTML reports show them as a last group.
+- CSV and JUnit output leave them out, and `--baseline` does not compare them.
+- `--check X`, `--skip X.2` and `--skip-manual` apply to them; the profile level does not.
+  `--no-extras` turns them off.
+
 ## Development
 
 ```bash
@@ -451,6 +479,7 @@ cfg/                   embedded benchmark definitions (kube-bench style)
   releases.yaml        release support timeline (check 1.5)
   cis-2.0/controls.yaml  checks: id, title, level, type, audit source, tests, remediation
   cis-2.0/policy.yaml    default organisation policy
+  cis-2.0/extras.yaml    checks beyond the benchmark (group X), never scored
 internal/bench         model, YAML loader, test operators, policy, report types
 internal/collect       process/gflag discovery, YSQL (pgx), YCQL (yugabyte/gocql), OS facts
 internal/checks        runner + builtin checks

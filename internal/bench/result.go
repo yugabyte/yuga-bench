@@ -16,8 +16,11 @@ type Result struct {
 	Level     int       `json:"level"`
 	// Scored is true for CIS "Automated" controls, which count towards the
 	// compliance score.
-	Scored bool  `json:"scored"`
-	State  State `json:"state"`
+	Scored bool `json:"scored"`
+	// Extra marks a check beyond the benchmark. It is listed in
+	// Report.Extras and is never scored.
+	Extra bool  `json:"extra,omitempty"`
+	State State `json:"state"`
 	// Previous is the state in the --baseline report, when it differs.
 	Previous    State    `json:"previous,omitempty"`
 	Reason      string   `json:"reason"`
@@ -49,6 +52,21 @@ type Totals struct {
 	// Profiles breaks the totals down by CIS profile, so one Level 2 run
 	// also gives the Level 1 result.
 	Profiles []ProfileTotals `json:"profiles,omitempty"`
+	// Decided covers every benchmark control that ended in PASS or FAIL,
+	// automated or manual. The CIS score leaves manual controls out, so a
+	// default password that still works does not lower it; this does.
+	Decided DecidedTotals `json:"decided"`
+	// Extras counts the checks beyond the benchmark. They are in none of
+	// the numbers above.
+	Extras *TypeTotals `json:"extras,omitempty"`
+}
+
+// DecidedTotals counts the benchmark controls with a definite verdict.
+type DecidedTotals struct {
+	Pass int `json:"pass"`
+	Fail int `json:"fail"`
+	// Score is Pass as a percentage of Pass+Fail.
+	Score float64 `json:"score"`
 }
 
 // TypeTotals counts the results of one control type (automated or manual).
@@ -146,6 +164,9 @@ type Report struct {
 	Metadata Metadata `json:"metadata"`
 	Totals   Totals   `json:"totals"`
 	Results  []Result `json:"results"`
+	// Extras are the results of checks beyond the benchmark. They are kept
+	// out of Results so the benchmark's own counts stay what CIS defines.
+	Extras []Result `json:"extras,omitempty"`
 	// Comparison is set when the scan ran with --baseline.
 	Comparison *Comparison `json:"comparison,omitempty"`
 }
@@ -167,6 +188,16 @@ func (r *Report) Tally() {
 	}
 	for level := 1; level <= maxLevel; level++ {
 		t.Profiles = append(t.Profiles, tally(r.Results, level))
+	}
+	t.Decided = DecidedTotals{Pass: t.Pass, Fail: t.Fail}
+	if n := t.Pass + t.Fail; n > 0 {
+		t.Decided.Score = float64(int(float64(t.Pass)/float64(n)*1000+0.5)) / 10
+	}
+	if len(r.Extras) > 0 {
+		t.Extras = &TypeTotals{}
+		for _, res := range r.Extras {
+			t.Extras.add(res.State)
+		}
 	}
 	r.Totals = t
 }

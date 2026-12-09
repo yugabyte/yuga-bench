@@ -27,6 +27,7 @@ func TestWriteSampleReport(t *testing.T) {
 			Level: 2, StartedAt: time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC),
 			Policy: &bench.PolicyInfo{Source: bench.DefaultPolicySource}},
 		Results: Run(context.Background(), env, b.Controls, Filter{Level: 2}),
+		Extras:  RunExtras(context.Background(), env, b.Extras, Filter{Level: 2}),
 	}
 	rep.Tally()
 	f, err := os.Create("../../docs/sample-report.html")

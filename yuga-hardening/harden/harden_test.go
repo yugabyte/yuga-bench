@@ -237,3 +237,24 @@ func TestChownTreeStaysInside(t *testing.T) {
 		t.Fatal("chownTree accepted a symlink as its root")
 	}
 }
+
+func TestCloseToOthers(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := closeToOthers(dir)
+	st, _ := os.Stat(dir)
+	if err != nil || !changed || st.Mode().Perm() != 0o750 {
+		t.Fatalf("closeToOthers: changed=%t err=%v mode=%04o, want 0750", changed, err, st.Mode().Perm())
+	}
+	if changed, err := closeToOthers(dir); err != nil || changed {
+		t.Errorf("second call: changed=%t err=%v, want no change", changed, err)
+	}
+	if changed, err := closeToOthers(filepath.Join(dir, "missing")); err != nil || changed {
+		t.Errorf("missing directory: changed=%t err=%v, want it left alone", changed, err)
+	}
+}

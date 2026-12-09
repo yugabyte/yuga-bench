@@ -263,7 +263,57 @@ func stepOwnership(_ context.Context, e *Env) error {
 		}
 		e.logf("ownership", "%s: %d entries now owned by %s:%s", d, n, e.Opts.OSUser, e.Opts.OSGroup)
 	}
+	// The umask (2.1) only applies to files created from now on. Files the
+	// servers wrote before it was tightened stay world-readable, so close
+	// the data and WAL directories themselves to other OS users.
+	for _, d := range dataDirs(e.Node) {
+		closed, err := closeToOthers(d)
+		if err != nil {
+			return err
+		}
+		if closed {
+			e.logf("ownership", "%s: removed access for other OS users", d)
+		}
+	}
 	return nil
+}
+
+// dataDirs lists the fs_data_dirs and fs_wal_dirs of the local servers.
+func dataDirs(n *collect.Node) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, s := range []*collect.Server{n.Master, n.TServer} {
+		if s == nil {
+			continue
+		}
+		for _, flag := range []string{"fs_data_dirs", "fs_wal_dirs"} {
+			v, _, _ := s.Flag(flag)
+			for _, d := range strings.Split(v, ",") {
+				if d = strings.TrimSpace(d); d != "" && !seen[d] {
+					seen[d] = true
+					out = append(out, d)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// closeToOthers removes the "other" permission bits from dir. It reports
+// whether the mode changed. A directory that does not exist is left alone.
+func closeToOthers(dir string) (bool, error) {
+	st, err := os.Stat(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	mode := st.Mode().Perm()
+	if !st.IsDir() || mode&0o007 == 0 {
+		return false, nil
+	}
+	return true, os.Chmod(dir, mode&^0o007)
 }
 
 // checkTraversable fails early when a parent directory would stop the OS

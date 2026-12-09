@@ -51,6 +51,7 @@ type options struct {
 	noTot   bool
 
 	exitCode         int
+	noExtras         bool
 	failOnWarn       bool
 	baseline         string
 	failOnRegression bool
@@ -141,6 +142,7 @@ func addRunFlags(c *cobra.Command, o *options) {
 	f.StringVar(&o.webCA, "web-ca", "", "CA bundle for HTTPS web UIs")
 	f.BoolVar(&o.webInsecure, "web-insecure-skip-verify", false, "do not verify web UI TLS certificates")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Second, "timeout for each network operation")
+	f.BoolVar(&o.noExtras, "no-extras", false, "do not run the checks beyond the CIS benchmark (group X)")
 	f.BoolVar(&o.noProbes, "no-probes", false, "do not attempt logins with default credentials (5.2, 5.7)")
 
 	f.BoolVar(&o.skipYSQL, "skip-ysql", false, "do not connect to YSQL")
@@ -224,6 +226,14 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 	if err := checks.Validate(b.Controls); err != nil {
 		return err
 	}
+	if o.noExtras {
+		b.Extras = nil
+	}
+	if b.Extras != nil {
+		if err := checks.Validate(b.Extras); err != nil {
+			return err
+		}
+	}
 	policy := &bench.PolicyInfo{Source: bench.DefaultPolicySource, Definitions: o.configDir}
 	if o.policyFile != "" {
 		data, err := os.ReadFile(o.policyFile)
@@ -280,8 +290,9 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 		}
 	}
 
-	results := checks.Run(ctx, env, b.Controls, checks.Filter{Level: o.level, Include: o.include,
-		Exclude: o.exclude, SkipManual: o.skipManual})
+	filter := checks.Filter{Level: o.level, Include: o.include, Exclude: o.exclude, SkipManual: o.skipManual}
+	results := checks.Run(ctx, env, b.Controls, filter)
+	extras := checks.RunExtras(ctx, env, b.Extras, filter)
 	if c, ok := env.YSQL.(interface{ Close() }); ok {
 		c.Close()
 	}
@@ -295,6 +306,7 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 			Connections: conns, Warnings: warnings, Policy: policy,
 		},
 		Results: results,
+		Extras:  extras,
 	}
 	rep.Tally()
 	if base != nil {

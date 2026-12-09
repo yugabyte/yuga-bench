@@ -186,31 +186,29 @@ func checkTLSNodeToNode(_ context.Context, env *Env, _ *bench.Check) Outcome {
 	return pass("Server-to-server TLS is enabled, insecure connections are refused and the certificates are valid.", ev...)
 }
 
-var snapshotLine = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(\S+)`)
-
-// 8.1
-func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+// ybAdminCommand locates yb-admin next to the server binaries and returns
+// it with the arguments every call needs. why is set when it cannot be run.
+func ybAdminCommand(env *Env) (bin string, args []string, why string) {
 	if !env.Node.HostCommands {
-		return warn("yb-admin is not run when reading a relocated --host-root; run yuga-bench on the host, or verify with 'yb-admin list_snapshot_schedules'.")
+		return "", nil, "yb-admin is not run when reading a relocated --host-root; run yuga-bench on the host"
 	}
-	var ybAdmin string
 	for _, s := range servers(env.Node) {
 		if d := s.Process.BinDir(); d != "" {
 			p := filepath.Join(d, "yb-admin")
 			if _, err := os.Stat(p); err == nil {
-				ybAdmin = p
+				bin = p
 				break
 			}
 		}
 	}
-	if ybAdmin == "" {
-		return warn("yb-admin not found next to the server binaries; verify snapshot schedules or YugabyteDB Anywhere backup schedules manually.")
+	if bin == "" {
+		return "", nil, "yb-admin not found next to the server binaries"
 	}
 	masters := env.Node.MasterAddresses()
 	if masters == "" {
-		return warn("no master addresses known on this node")
+		return "", nil, "no master addresses known on this node"
 	}
-	args := []string{"--master_addresses", masters}
+	args = []string{"--master_addresses", masters}
 	for _, s := range servers(env.Node) {
 		if v, _, _ := s.Flag("use_node_to_node_encryption"); isTrue(v) {
 			if certs, _, ok := s.Flag("certs_dir"); ok && certs != "" {
@@ -218,6 +216,17 @@ func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 			}
 			break
 		}
+	}
+	return bin, args, ""
+}
+
+var snapshotLine = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(\S+)`)
+
+// 8.1
+func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	ybAdmin, args, why := ybAdminCommand(env)
+	if why != "" {
+		return warn(why + "; verify snapshot schedules or YugabyteDB Anywhere backup schedules manually.")
 	}
 	ev := []string{"yb-admin: " + ybAdmin}
 	out, err := env.Node.Runner.Run(ctx, ybAdmin, append(args, "list_snapshot_schedules")...)

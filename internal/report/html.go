@@ -46,6 +46,10 @@ var htmlTmpl = template.Must(template.New("report").Funcs(template.FuncMap{
 	"policy":     PolicySummary,
 	"transition": Transition,
 	"sections":   sectionCounts,
+	"rows": func(r *bench.Report) []bench.Result {
+		return append(append([]bench.Result{}, r.Results...), r.Extras...)
+	},
+	"add": func(a, b int) int { return a + b },
 }).Parse(`<!doctype html>
 <html lang="en">
 <head>
@@ -74,8 +78,8 @@ summary::-webkit-details-marker{display:none}.id{font-family:ui-monospace,Menlo,
 code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin:2px 0}
 .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px}
 .filters{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap}.filters label{cursor:pointer;user-select:none}
-.manual{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
-.manual.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
+.manual,.note{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
+.manual.bad,.note.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
 summary{flex-wrap:wrap}summary span{min-width:0;overflow-wrap:anywhere}
 .cmp{background:var(--card);border-left:3px solid var(--pass);padding:8px 12px;margin:12px 0}
 .cmp.bad{border-left-color:var(--fail)}.cmp .base{color:var(--muted);font-size:12.5px;margin-top:4px}
@@ -142,6 +146,14 @@ a{color:inherit;text-decoration:none}
 {{.Totals.Manual.Pass}} pass, <span{{if .Totals.Manual.Fail}} style="color:var(--fail);font-weight:600"{{end}}>{{.Totals.Manual.Fail}} fail</span>, {{.Totals.Manual.Review}} to review.
 {{if .Totals.Manual.Fail}}<div>Failing: {{range .Results}}{{if and (eq .Type "manual") (eq .State "FAIL")}}<span class="tag" title="{{.Text}}">{{.ID}}</span> {{end}}{{end}}</div>{{end}}
 </div>{{end}}
+{{if or .Totals.Decided.Pass .Totals.Decided.Fail}}<div class="note{{if .Totals.Decided.Fail}} bad{{end}}">
+<b>Every control with a verdict, automated and manual: {{printf "%.1f" .Totals.Decided.Score}}%.</b>
+{{.Totals.Decided.Pass}} of {{add .Totals.Decided.Pass .Totals.Decided.Fail}} pass. This is not the CIS score; it also counts the manual controls yuga-bench could decide.
+</div>{{end}}
+{{with .Totals.Extras}}<div class="note{{if .Fail}} bad{{end}}">
+<b>Beyond the CIS benchmark, in neither number.</b>
+{{.Pass}} pass, <span{{if .Fail}} style="color:var(--fail);font-weight:600"{{end}}>{{.Fail}} fail</span>, {{.Review}} to review. See group X at the end.
+</div>{{end}}
 {{with .Comparison}}<div class="cmp{{if .Regressed}} bad{{end}}">
 <b>Since {{.Baseline.StartedAt.UTC.Format "2006-01-02 15:04 MST"}}:</b>
 <span{{if .Regressed}} style="color:var(--fail);font-weight:600"{{end}}>{{.Regressed}} regressed</span>,
@@ -179,13 +191,14 @@ a{color:inherit;text-decoration:none}
 <button type="button" id="print">Print</button>
 <span id="count" aria-live="polite"></span>
 </div>
-{{$sections := sections .Results}}
+{{$rows := rows .}}
+{{$sections := sections $rows}}
 {{$group := ""}}
-{{range .Results}}
+{{range $rows}}
 {{if ne .Group $group}}{{$group = .Group}}<h2 data-group="{{.Group}}">{{.Group}} {{.GroupText}}<small>{{index $sections .Group}}</small></h2>{{end}}
 <details class="row" data-state="{{lower .State}}" data-group="{{.Group}}"{{if .Previous}} data-changed="1"{{end}}>
 <summary><span class="state {{lower .State}}">{{.State}}</span><span class="id">{{.ID}}</span><span>{{.Text}}</span>
-<span class="tag">L{{.Level}}</span>{{if eq .Type "manual"}}<span class="tag">Manual</span>{{end}}{{if .Previous}}<span class="tag was">was {{.Previous}}</span>{{end}}</summary>
+{{if .Extra}}<span class="tag">Beyond CIS</span>{{else}}<span class="tag">L{{.Level}}</span>{{end}}{{if eq .Type "manual"}}<span class="tag">Manual</span>{{end}}{{if .Previous}}<span class="tag was">was {{.Previous}}</span>{{end}}</summary>
 <div class="body"><dl>
 <dt>Result</dt><dd>{{.Reason}}</dd>
 {{if .Expected}}<dt>Expected</dt><dd><code>{{.Expected}}</code></dd>{{end}}

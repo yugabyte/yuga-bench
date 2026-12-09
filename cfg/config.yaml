@@ -8,6 +8,8 @@ benchmarks:
     title: CIS YugabyteDB Benchmark v2.0.0
     file: cis-2.0/controls.yaml
     policy: cis-2.0/policy.yaml
+    # Checks beyond the benchmark; reported apart and never scored.
+    extras: cis-2.0/extras.yaml
 
 version_mapping:
   - min: "2024.1"

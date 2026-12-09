@@ -133,6 +133,20 @@ func Run(ctx context.Context, env *Env, ctl *bench.Controls, f Filter) []bench.R
 	return out
 }
 
+// RunExtras executes the checks beyond the benchmark. The profile level
+// does not apply to them; --check, --skip and --skip-manual do.
+func RunExtras(ctx context.Context, env *Env, ctl *bench.Controls, f Filter) []bench.Result {
+	if ctl == nil {
+		return nil
+	}
+	f.Level = 0
+	out := Run(ctx, env, ctl, f)
+	for i := range out {
+		out[i].Extra, out[i].Scored = true, false
+	}
+	return out
+}
+
 // RunOne executes a single check.
 func RunOne(ctx context.Context, env *Env, g *bench.Group, c *bench.Check) bench.Result {
 	res := bench.Result{

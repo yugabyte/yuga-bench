@@ -349,3 +349,72 @@ func TestTransition(t *testing.T) {
 		}
 	}
 }
+
+// withExtras is the Level 2 sample plus two checks beyond the benchmark.
+func withExtras() *bench.Report {
+	r := sample(2)
+	r.Extras = []bench.Result{
+		{ID: "X.1", Text: "web ui", Group: "X", GroupText: "Beyond the CIS benchmark", Type: bench.Manual, Level: 1, Extra: true, State: bench.Warn, Reason: "open", Remediation: "close it"},
+		{ID: "X.3", Text: "data dirs", Group: "X", GroupText: "Beyond the CIS benchmark", Type: bench.Automated, Level: 1, Extra: true, State: bench.Fail, Reason: "0755"},
+	}
+	r.Tally()
+	return r
+}
+
+// Checks beyond the benchmark are shown, and change none of the CIS numbers.
+func TestExtrasStayOutOfCISNumbers(t *testing.T) {
+	plain, r := sample(2), withExtras()
+	a, b := plain.Totals, r.Totals
+	if a.Pass != b.Pass || a.Fail != b.Fail || a.Warn != b.Warn || a.Score != b.Score ||
+		a.Automated != b.Automated || a.Manual != b.Manual || a.Decided != b.Decided || len(r.Results) != len(plain.Results) {
+		t.Errorf("extras changed the CIS totals: %+v vs %+v", a, b)
+	}
+	if b.Extras == nil || b.Extras.Checks != 2 || b.Extras.Fail != 1 || b.Extras.Warn != 1 {
+		t.Errorf("extras totals = %+v", b.Extras)
+	}
+	if plain.Totals.Extras != nil {
+		t.Error("a report without extras has extras totals")
+	}
+
+	text := render(t, "text", r)
+	for _, want := range []string{"[INFO] X Beyond the CIS benchmark", "[FAIL] X.3 data dirs", "X.1 close it",
+		"Beyond CIS, in neither number: 0 PASS, 1 FAIL, 1 to review", "2 checks FAIL\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text output lacks %q:\n%s", want, text)
+		}
+	}
+	html := render(t, "html", r)
+	for _, want := range []string{`<span class="id">X.3</span>`, "Beyond CIS</span>", "Beyond the CIS benchmark, in neither number"} {
+		if !strings.Contains(html, want) {
+			t.Errorf("html output lacks %q", want)
+		}
+	}
+	// CSV and JUnit feed pipelines that count CIS controls.
+	for _, f := range []string{"csv", "junit"} {
+		if strings.Contains(render(t, f, r), "X.3") {
+			t.Errorf("%s output includes a check beyond the benchmark", f)
+		}
+	}
+	if strings.Contains(render(t, "html", plain), "Beyond CIS") {
+		t.Error("html mentions checks beyond CIS when none ran")
+	}
+}
+
+// The second number counts manual controls that reached a verdict, which
+// the CIS score leaves out.
+func TestDecidedScore(t *testing.T) {
+	r := sample(2) // PASS 1.1, 5.1; FAIL 1.2 (automated), 5.2 (manual); INFO 1.3
+	d := r.Totals.Decided
+	if d.Pass != 2 || d.Fail != 2 || d.Score != 50 {
+		t.Errorf("decided = %+v, want 2 pass, 2 fail, 50%%", d)
+	}
+	if r.Totals.Score <= d.Score {
+		t.Errorf("CIS score %.1f should be above the decided score %.1f here: the manual FAIL is not in it", r.Totals.Score, d.Score)
+	}
+	if text := render(t, "text", r); !strings.Contains(text, "Every control with a verdict, automated and manual: 2 of 4 PASS (50.0%)") {
+		t.Errorf("text output lacks the decided score:\n%s", text)
+	}
+	if html := render(t, "html", r); !strings.Contains(html, "Every control with a verdict, automated and manual: 50.0%") {
+		t.Error("html output lacks the decided score")
+	}
+}

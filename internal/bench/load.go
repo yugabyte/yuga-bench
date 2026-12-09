@@ -26,6 +26,8 @@ type BenchmarkEntry struct {
 	Title  string `yaml:"title"`
 	File   string `yaml:"file"`
 	Policy string `yaml:"policy"`
+	// Extras is an optional file of checks beyond the benchmark.
+	Extras string `yaml:"extras"`
 }
 
 // VersionRule maps a minimum YugabyteDB series to a benchmark.
@@ -78,6 +80,9 @@ func CompareVersions(a, b string) int {
 type Bundle struct {
 	ID       string
 	Controls *Controls
+	// Extras holds checks beyond the benchmark, or nil. They are run and
+	// reported apart from Controls and never scored.
+	Extras   *Controls
 	Policy   Policy
 	Releases *Releases
 	Config   *Config
@@ -132,7 +137,27 @@ func Load(fsys fs.FS, cfg *Config, id string) (*Bundle, error) {
 	if err := readYAML(fsys, "releases.yaml", &rel); err != nil {
 		return nil, err
 	}
-	return &Bundle{ID: id, Controls: &ctl, Policy: pol, Releases: &rel, Config: cfg}, nil
+	b := &Bundle{ID: id, Controls: &ctl, Policy: pol, Releases: &rel, Config: cfg}
+	if entry.Extras != "" {
+		var ex Controls
+		if err := readYAML(fsys, entry.Extras, &ex); err != nil {
+			return nil, err
+		}
+		if err := ex.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Extras, err)
+		}
+		ids := map[string]bool{}
+		for _, c := range ctl.AllChecks() {
+			ids[c.ID] = true
+		}
+		for _, c := range ex.AllChecks() {
+			if ids[c.ID] {
+				return nil, fmt.Errorf("%s: check id %s is already used by %s", entry.Extras, c.ID, entry.File)
+			}
+		}
+		b.Extras = &ex
+	}
+	return b, nil
 }
 
 func readYAML(fsys fs.FS, name string, out any) error {
