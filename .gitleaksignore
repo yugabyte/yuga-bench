@@ -1,0 +1,6 @@
+# gitleaks findings reviewed and confirmed not to be secrets, by fingerprint.
+# Newer code marks such lines inline with a "gitleaks:allow" comment instead.
+
+# passwordAlphabet: the character set yuga-hardening draws generated passwords from.
+66228dfb08c338e86ed30d58958db16dcf916ca7:yuga-hardening/harden/secrets.go:generic-api-key:12
+d49b554fd5e10d7b8f77fa5d2ac6d4c4391e6e76:yuga-hardening/harden/secrets.go:generic-api-key:16
