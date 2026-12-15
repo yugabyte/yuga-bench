@@ -413,7 +413,7 @@ checks seven of them in a group of their own, `X`, defined in
 | X.2 | manual | Cluster-wide encryption at rest (`yb-admin is_encryption_enabled`). Volume encryption by the platform is invisible to yuga-bench, so "off" is a `WARN` to confirm. |
 | X.3 | automated | Data and WAL directories give no access to other OS users. CIS 2.1 checks the umask, which does not change files written before it was tightened. |
 | X.4 | automated | Server-to-server connections require a client certificate (`node_to_node_encryption_use_client_certificates`). With encryption alone the server accepts any client, so anyone who can reach ports 7100 and 9100 with the public CA certificate can run `yb-admin`. |
-| X.5 | automated | No CA private key in the certificate directories. A node needs its own key and the CA certificate, not the key that can sign certificates for every node. |
+| X.5 | automated | No CA private key in the certificate directories. A node needs its own key and the CA certificate, not the key that can sign certificates for every node. `WARN` when the key is where `yuga-hardening` keeps it: closed to the database user, still on the node. |
 | X.6 | manual | Password logins are protected against guessing: login profiles lock an account after failed attempts, and `passwordcheck` refuses weak passwords. With LDAP or certificate logins that system does this, so a gap is a `WARN` to confirm. |
 | X.7 | automated | `PUBLIC` cannot create objects in the `public` schema. Releases based on PostgreSQL 11 allow it by default. |
 

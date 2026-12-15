@@ -141,6 +141,21 @@ func stepTimeSync(ctx context.Context, e *Env) error {
 
 func stepTLS(_ context.Context, e *Env) error {
 	dir := e.Settings.CertsDir
+	switch {
+	case e.Opts.CertsDir != "":
+		// The operator's own certificates: report, do not move their files.
+		if _, err := os.Stat(filepath.Join(dir, "ca.key")); err == nil {
+			e.logf("tls", "WARNING: %s holds a CA private key (ca.key). A node does not need it; move it to where your certificates are issued (yuga-bench X.5)", dir)
+		}
+	default:
+		moved, err := MoveCAKey(dir, e.Opts.CAKeyDir)
+		if err != nil {
+			return fmt.Errorf("moving the CA private key out of %s: %w", dir, err)
+		}
+		if moved {
+			e.logf("tls", "moved the CA private key out of %s to %s, which the database user cannot read", dir, e.Opts.CAKeyDir)
+		}
+	}
 	if HaveCerts(dir, e.Host) {
 		e.logf("tls", "using existing certificates in %s", dir)
 		return nil
@@ -149,11 +164,11 @@ func stepTLS(_ context.Context, e *Env) error {
 		ca, crt, key := CertFiles(dir, e.Host)
 		return fmt.Errorf("--certs-dir %s must contain %s, %s and %s", dir, filepath.Base(ca), filepath.Base(crt), filepath.Base(key))
 	}
-	if err := GenerateCerts(dir, e.Host, localNames(e.Host), e.Opts.CertValidity); err != nil {
+	if err := GenerateCerts(dir, e.Opts.CAKeyDir, e.Host, localNames(e.Host), e.Opts.CertValidity); err != nil {
 		return err
 	}
 	e.logf("tls", "generated a private CA and a certificate for %s in %s (replace with your organisation's CA for production)", e.Host, dir)
-	e.logf("tls", "the CA private key %s is on this node: once every node has its certificate, move it to a safe place off the node (yuga-bench X.5)", filepath.Join(dir, "ca.key"))
+	e.logf("tls", "the CA private key is in %s, outside the certificate directory. It is still on this node: once every node has its certificate, move it to a safe place off the node (yuga-bench X.5)", e.Opts.CAKeyDir)
 	return nil
 }
 
@@ -347,7 +362,8 @@ var snapshotRow = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f-]{27})\s+(\S+)`)
 func (e *Env) ybAdmin(ctx context.Context, args ...string) (string, error) {
 	bin := filepath.Join(e.Node.TServer.Process.BinDir(), "yb-admin")
 	base := []string{"--master_addresses", e.Node.MasterAddresses()}
-	withCerts := append(append([]string{}, base...), "--certs_dir_name", e.Settings.CertsDir)
+	// The servers ask for a client certificate (X.4): present the node's own.
+	withCerts := append(append([]string{}, base...), "--certs_dir_name", e.Settings.CertsDir, "--client_node_name", e.Host)
 	tries := [][]string{base, withCerts}
 	if e.tlsActive() {
 		tries = [][]string{withCerts, base}

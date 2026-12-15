@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -216,11 +217,50 @@ func ybAdminCommand(env *Env) (bin string, args []string, why string) {
 		if v, _, _ := s.Flag("use_node_to_node_encryption"); isTrue(v) {
 			if certs, _, ok := s.Flag("certs_dir"); ok && certs != "" {
 				args = append(args, "--certs_dir_name", certs)
+				// A server that asks for client certificates only answers
+				// yb-admin when it presents the node's own.
+				if cc, _, _ := s.Flag("node_to_node_encryption_use_client_certificates"); isTrue(cc) {
+					if name := clientNodeName(env.Node.Host.Path(certs), rpcHost(s)); name != "" {
+						args = append(args, "--client_node_name", name)
+					}
+				}
 			}
 			break
 		}
 	}
 	return bin, args, ""
+}
+
+// rpcHost is the host of the server's first RPC bind address.
+func rpcHost(s *collect.Server) string {
+	v, _, _ := s.Flag("rpc_bind_addresses")
+	first := strings.TrimSpace(strings.Split(v, ",")[0])
+	if h, _, err := net.SplitHostPort(first); err == nil {
+		return h
+	}
+	return first
+}
+
+// clientNodeName picks the <name> of a node.<name>.crt/.key pair in dir for
+// yb-admin to present: the one named after the server's bind host, else the
+// only one there is.
+func clientNodeName(dir, host string) string {
+	keys, _ := filepath.Glob(filepath.Join(dir, "node.*.key"))
+	var names []string
+	for _, k := range keys {
+		name := strings.TrimSuffix(strings.TrimPrefix(filepath.Base(k), "node."), ".key")
+		if _, err := os.Stat(filepath.Join(dir, "node."+name+".crt")); err != nil {
+			continue
+		}
+		if name == host {
+			return name
+		}
+		names = append(names, name)
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return ""
 }
 
 var snapshotLine = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(\S+)\s*(.*)$`)

@@ -70,13 +70,15 @@ func TestTServerFlagsCoverControls(t *testing.T) {
 		"ysql_enable_auth": "true", "use_cassandra_authentication": "true", "ycql_enable_audit_log": "true",
 		"use_node_to_node_encryption": "true", "use_client_to_server_encryption": "true",
 		"allow_insecure_connections": "false", "ysql_auth_method": "scram-sha-256", "certs_dir": "/opt/certs",
+		"node_to_node_encryption_use_client_certificates": "true",
 	} {
 		if f[k] != v {
 			t.Errorf("--%s=%q, want %q", k, f[k], v)
 		}
 	}
 	m := s.MasterFlags()
-	if m["use_node_to_node_encryption"] != "true" || m["allow_insecure_connections"] != "false" {
+	if m["use_node_to_node_encryption"] != "true" || m["allow_insecure_connections"] != "false" ||
+		m["node_to_node_encryption_use_client_certificates"] != "true" {
 		t.Errorf("master flags: %v", m)
 	}
 	ff := Flagfile("tserver", f)
@@ -118,8 +120,8 @@ func TestPasswordsAndCredentials(t *testing.T) {
 }
 
 func TestGenerateCerts(t *testing.T) {
-	dir := t.TempDir()
-	if err := GenerateCerts(dir, "yb-node-1", []string{"10.0.0.5", "localhost"}, 24*time.Hour); err != nil {
+	dir, caDir := t.TempDir(), filepath.Join(t.TempDir(), "ca")
+	if err := GenerateCerts(dir, caDir, "yb-node-1", []string{"10.0.0.5", "localhost"}, 24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	if !HaveCerts(dir, "yb-node-1") {
@@ -145,12 +147,42 @@ func TestGenerateCerts(t *testing.T) {
 		}
 	}
 	// A second node reuses the same CA.
-	if err := GenerateCerts(dir, "yb-node-2", nil, 24*time.Hour); err != nil {
+	if err := GenerateCerts(dir, caDir, "yb-node-2", nil, 24*time.Hour); err != nil {
 		t.Fatal(err)
 	}
 	ca2, _ := os.ReadFile(caPath)
 	if !bytes.Equal(caPEM, ca2) {
 		t.Fatal("CA was regenerated")
+	}
+	// The CA's private key is kept apart from the certificates (X.5).
+	if _, err := os.Stat(filepath.Join(dir, "ca.key")); err == nil {
+		t.Error("ca.key was written to the certificate directory")
+	}
+	if st, err := os.Stat(filepath.Join(caDir, "ca.key")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("ca.key in the CA key directory: %v %v", st, err)
+	}
+}
+
+func TestMoveCAKey(t *testing.T) {
+	dir, caDir := t.TempDir(), filepath.Join(t.TempDir(), "ca")
+	if moved, err := MoveCAKey(dir, caDir); moved || err != nil {
+		t.Fatalf("nothing to move: moved=%v err=%v", moved, err)
+	}
+	// A node hardened by an earlier version has the key next to the certificates.
+	if err := os.WriteFile(filepath.Join(dir, "ca.key"), []byte("key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := MoveCAKey(dir, caDir); !moved || err != nil {
+		t.Fatalf("moved=%v err=%v", moved, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "ca.key")); !os.IsNotExist(err) {
+		t.Errorf("ca.key is still in the certificate directory: %v", err)
+	}
+	got, _ := os.ReadFile(filepath.Join(caDir, "ca.key"))
+	st, _ := os.Stat(filepath.Join(caDir, "ca.key"))
+	dst, _ := os.Stat(caDir)
+	if string(got) != "key" || st.Mode().Perm() != 0o600 || dst.Mode().Perm() != 0o700 {
+		t.Errorf("moved key %q mode %o, directory mode %o", got, st.Mode().Perm(), dst.Mode().Perm())
 	}
 }
 

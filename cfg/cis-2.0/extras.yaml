@@ -66,7 +66,7 @@ groups:
         targets: [node]
         audit:
           builtin: ca_private_key
-          description: Look in certs_dir and certs_for_client_dir for the private key of a CA certificate. A node needs its own key and the CA certificate; with the CA key, whoever compromises one node can issue certificates for every node and client.
+          description: Look in certs_dir and certs_for_client_dir for the private key of a CA certificate, and in the directory where yuga-hardening keeps the key of a CA it generated (a WARN, since it is closed to the database user but still on the node). A node needs its own key and the CA certificate; with the CA key, whoever compromises one node can issue certificates for every node and client.
         remediation: Move the CA private key (ca.key) off the node to where certificates are issued (an offline host, a vault or your PKI). Keep ca.crt.
 
       - id: "X.6"

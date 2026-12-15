@@ -37,9 +37,18 @@ sudo bash -c 'set -a; . /home/yugabyte/var/hardening/credentials.env; set +a
 | `snapshots` | 8.1 | A snapshot schedule per YSQL database except `postgres`, `system_platform` and the templates, which yuga-bench exempts by default (daily, kept 7 days) and a wait for the first COMPLETE snapshot. |
 | `bench-policy` | 5.3, 5.5 | Write `yuga-bench-policy.yaml`, which lists the approved YCQL superuser and bind address. |
 
-Two risks that yuga-bench reports beyond the benchmark are left to you: yuga-hardening does not
-turn on `node_to_node_encryption_use_client_certificates` (X.4), and it leaves the private key of
-the CA it generated in the certificate directory, with a message to move it off the node (X.5).
+The `tls` and `flags` steps also cover two risks that yuga-bench reports beyond the benchmark:
+
+- **X.4**: the servers start with `node_to_node_encryption_use_client_certificates=true`, so the
+  RPC ports (7100, 9100) answer only clients that present a certificate signed by the cluster CA.
+  `yb-admin` then needs `--certs_dir_name <certs dir> --client_node_name <host>` and read access
+  to the node's key. On a multi-node cluster every node must have a node certificate from the
+  same CA before this is turned on.
+- **X.5**: the private key of a CA that yuga-hardening generated is kept in `--ca-key-dir`
+  (default `/var/lib/yuga-hardening/ca`, mode 0700, owned by the user running yuga-hardening),
+  not in the certificate directory. A key left there by an earlier run is moved. It is still on
+  the node, so yuga-bench reports a `WARN` until you move it off; with `--certs-dir` your files
+  are not touched, and a `ca.key` among them is reported.
 
 Skip any step with `--skip step1,step2`. Re-running `apply` is safe: existing users, certificates,
 roles and schedules are kept, and passwords are only changed when they are still the defaults.
@@ -48,7 +57,7 @@ Generated files go to `<yugabyted base_dir>/hardening` (or `--state-dir`), mode 
 
 - `credentials.env`: the new YSQL and YCQL passwords (mode 0600). Move them to your secrets
   manager and delete the file.
-- `certs/`: `ca.crt`, `ca.key`, `node.<host>.crt` and `node.<host>.key`, when generated.
+- `certs/`: `ca.crt`, `node.<host>.crt` and `node.<host>.key`, when generated. The CA's private key is in `--ca-key-dir`.
 - `master.hardening.flags`, `tserver.hardening.flags` and `yuga-bench-policy.yaml`.
 
 > **Why the foreground mode?** In its default background mode, yugabyted daemonizes with

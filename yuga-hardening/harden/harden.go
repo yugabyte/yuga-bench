@@ -35,6 +35,7 @@ type Options struct {
 	OSGroup              string
 	StateDir             string
 	CertsDir             string // bring-your-own certificates
+	CAKeyDir             string // where the generated CA's private key is kept
 	CertValidity         time.Duration
 	YCQLAdminRole        string
 	SnapshotIntervalMin  int
@@ -120,6 +121,9 @@ func Prepare(ctx context.Context, node *collect.Node, opts Options, out io.Write
 		} else {
 			e.Opts.StateDir = "/opt/yugabyte/hardening"
 		}
+	}
+	if e.Opts.CAKeyDir == "" {
+		e.Opts.CAKeyDir = DefaultCAKeyDir
 	}
 	e.Settings.CertsDir = e.Opts.CertsDir
 	if e.Settings.CertsDir == "" {

@@ -208,6 +208,7 @@ type scenario struct {
 	logFiles     map[string]os.FileMode // files in /var/log/yb
 	container    bool                   // the node is a container
 	caKey        bool                   // the CA and its private key are in the certs directory
+	movedCAKey   bool                   // the CA key is where yuga-hardening keeps it
 }
 
 func hardened() *scenario {
@@ -344,6 +345,9 @@ func (s *scenario) env(t *testing.T) *Env {
 
 	if s.container {
 		write("/run/.containerenv", "")
+	}
+	if s.movedCAKey {
+		write(hardeningCAKey, "key")
 	}
 	if s.caKey {
 		write("/opt/yb/certs/ca.crt", testCert(t, auditTime.Add(365*24*time.Hour), true))
@@ -1015,6 +1019,36 @@ func TestCAPrivateKeyOnNode(t *testing.T) {
 	wantState(t, "CA key present", extras(t, s)["X.5"], bench.Fail, "/opt/yb/certs/ca.key")
 
 	wantState(t, "no TLS configured", extras(t, defaults())["X.5"], bench.Skip, "no certificate directory")
+
+	// Moved out of the database user's reach by yuga-hardening: better, not done.
+	s = hardened()
+	s.movedCAKey = true
+	wantState(t, "CA key kept by yuga-hardening", extras(t, s)["X.5"], bench.Warn, "root on this node can")
+}
+
+func TestClientNodeName(t *testing.T) {
+	dir := t.TempDir()
+	touch := func(names ...string) {
+		for _, n := range names {
+			if err := os.WriteFile(filepath.Join(dir, n), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if got := clientNodeName(dir, "10.0.0.5"); got != "" {
+		t.Errorf("empty directory: %q", got)
+	}
+	touch("ca.crt", "node.10.0.0.5.crt", "node.10.0.0.5.key")
+	if got := clientNodeName(dir, "yb-1"); got != "10.0.0.5" {
+		t.Errorf("the only pair: %q", got)
+	}
+	touch("node.yb-1.crt", "node.yb-1.key", "node.orphan.key")
+	if got := clientNodeName(dir, "yb-1"); got != "yb-1" {
+		t.Errorf("the pair named after the bind host: %q", got)
+	}
+	if got := clientNodeName(dir, "elsewhere"); got != "" {
+		t.Errorf("two pairs and no match should not guess: %q", got)
+	}
 }
 
 func TestLoginProtection(t *testing.T) {

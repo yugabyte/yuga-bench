@@ -62,6 +62,7 @@ same configuration.`,
 	pf.StringVar(&f.opts.OSUser, "os-user", f.opts.OSUser, "dedicated OS user to run YugabyteDB (1.4, 1.6)")
 	pf.StringVar(&f.opts.OSGroup, "os-group", f.opts.OSGroup, "dedicated OS group (1.4)")
 	pf.StringVar(&f.opts.StateDir, "state-dir", "", "where flagfiles, generated certs and credentials go (default <yugabyted base_dir>/hardening)")
+	pf.StringVar(&f.opts.CAKeyDir, "ca-key-dir", "", "where the private key of the generated CA is kept, outside the certificate directory and closed to the database user (default "+harden.DefaultCAKeyDir+")")
 	pf.StringVar(&f.opts.CertsDir, "certs-dir", "", "use existing certificates (ca.crt, node.<host>.crt/.key) instead of generating a private CA")
 	pf.StringVar(&f.opts.YCQLAdminRole, "ycql-admin-role", f.opts.YCQLAdminRole, "YCQL superuser that replaces cassandra (5.3)")
 	pf.IntVar(&f.opts.SnapshotIntervalMin, "snapshot-interval", f.opts.SnapshotIntervalMin, "snapshot schedule interval in minutes (8.1)")

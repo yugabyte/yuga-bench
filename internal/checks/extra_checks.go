@@ -195,6 +195,9 @@ func checkRPCClientCerts(_ context.Context, env *Env, _ *bench.Check) Outcome {
 	return pass("Server-to-server connections require a client certificate.", ev...)
 }
 
+// hardeningCAKey is yuga-hardening's default --ca-key-dir.
+const hardeningCAKey = "/var/lib/yuga-hardening/ca/ca.key"
+
 // X.5
 func checkCAPrivateKey(_ context.Context, env *Env, _ *bench.Check) Outcome {
 	var dirs, ev, found, unread []string
@@ -245,6 +248,11 @@ func checkCAPrivateKey(_ context.Context, env *Env, _ *bench.Check) Outcome {
 		return fail("A CA private key is stored on this node: "+strings.Join(found, ", ")+". Whoever compromises the node can issue certificates for every node and client.", ev...)
 	case len(unread) > 0:
 		return warn("certificate directory could not be read: "+strings.Join(unread, ", "), ev...)
+	}
+	// Where yuga-hardening keeps the key of a CA it generated: out of the
+	// database user's reach, and still on the node.
+	if _, err := os.Stat(env.Node.Host.Path(hardeningCAKey)); err == nil {
+		return warn(fmt.Sprintf("No CA private key is in the certificate directories, but one is kept on this node in %s. The database user cannot read it; root on this node can. Move it off the node once every node has its certificate.", hardeningCAKey), ev...)
 	}
 	return pass("No CA private key is stored in the certificate directories.", ev...)
 }
