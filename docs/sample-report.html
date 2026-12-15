@@ -26,6 +26,39 @@ summary::-webkit-details-marker{display:none}.id{font-family:ui-monospace,Menlo,
 code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin:2px 0}
 .tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px}
 .filters{margin:8px 0;display:flex;gap:6px;flex-wrap:wrap}.filters label{cursor:pointer;user-select:none}
+.manual,.note{background:var(--card);border-left:3px solid var(--line);padding:8px 12px;margin:12px 0}
+.manual.bad,.note.bad{border-left-color:var(--fail)}.manual div{margin-top:4px}
+summary{flex-wrap:wrap}summary span{min-width:0;overflow-wrap:anywhere}
+.cmp{background:var(--card);border-left:3px solid var(--pass);padding:8px 12px;margin:12px 0}
+.cmp.bad{border-left-color:var(--fail)}.cmp .base{color:var(--muted);font-size:12.5px;margin-top:4px}
+.cmp table{margin:8px 0 2px;max-width:none}.k-regressed{color:var(--fail)}.k-improved{color:var(--pass)}
+.tag.was{border-color:var(--muted)}
+.meta span.wrap{white-space:normal;word-break:break-word}
+.profiles.overrides th,.profiles.overrides td{text-align:left;font-weight:400;word-break:break-word}
+.scroll{overflow-x:auto}
+.profiles{border-collapse:collapse;margin:16px 0;width:100%;max-width:720px;font-variant-numeric:tabular-nums}
+.profiles caption{text-align:left;color:var(--muted);font-size:12px;padding-bottom:4px}
+.profiles th,.profiles td{text-align:right;padding:6px 10px;border-bottom:1px solid var(--line)}
+.profiles th:first-child{text-align:left}.profiles thead th{color:var(--muted);font-weight:500;font-size:12px}
+.profiles td{font-weight:600}
+h2 small{font-weight:400;font-size:12px;color:var(--muted);margin-left:8px}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+.tools input[type=search]{flex:1;min-width:180px;max-width:360px;padding:5px 8px;font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:6px}
+.tools button{padding:5px 10px;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:6px;cursor:pointer}
+.tools button:hover{border-color:var(--muted)}
+.tools input:focus-visible,.tools button:focus-visible,summary:focus-visible{outline:2px solid var(--info);outline-offset:1px}
+#count{color:var(--muted);font-size:12px}
+@media print{
+:root{--bg:#fff;--fg:#1d2330;--muted:#5d6678;--line:#e3e6ec;--card:#fff;
+--pass:#1f883d;--fail:#cf222e;--warn:#bf8700;--info:#0969da;--skip:#6e7781}
+body{font-size:11px}main{max-width:none;padding:0}
+.filters,.tools{display:none}
+.tiles{grid-template-columns:repeat(6,1fr)}
+.state{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+details,.tile,tr{break-inside:avoid}h2{break-after:avoid}
+details::details-content{display:block;content-visibility:visible}
+a{color:inherit;text-decoration:none}
+}
 .warnings{background:var(--card);border-left:3px solid var(--warn);padding:8px 12px;margin:12px 0}
 </style>
 </head>
@@ -38,16 +71,42 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <span>Profile Level 2</span>
 <span>2026-11-30 12:00 UTC</span>
 <span>yuga-bench sample</span>
+<span class="wrap">Policy default</span>
 </div>
 
+
 <div class="tiles">
-<div class="tile"><small>Automated compliance</small><b>40.0%</b></div>
-<div class="tile"><small>Pass</small><b style="color:var(--pass)">15</b></div>
-<div class="tile"><small>Fail</small><b style="color:var(--fail)">28</b></div>
+<div class="tile"><small>Automated compliance</small><b>41.4%</b><small>12 of 29 automated controls</small></div>
+<div class="tile"><small>Pass</small><b style="color:var(--pass)">13</b></div>
+<div class="tile"><small>Fail</small><b style="color:var(--fail)">26</b></div>
 <div class="tile"><small>Warn</small><b style="color:var(--warn)">5</b></div>
 <div class="tile"><small>Info</small><b style="color:var(--info)">6</b></div>
-<div class="tile"><small>Skip</small><b style="color:var(--skip)">0</b></div>
+<div class="tile"><small>Skip</small><b style="color:var(--skip)">4</b></div>
 </div>
+<div class="manual bad">
+<b>Manual controls are not in the score.</b>
+1 pass, <span style="color:var(--fail);font-weight:600">9 fail</span>, 11 to review.
+<div>Failing: <span class="tag" title="Ensure a separate user and group exist for YugabyteDB">1.4</span> <span class="tag" title="Ensure the file permissions mask is correct">2.1</span> <span class="tag" title="Ensure that auditing is enabled for YCQL">3.3</span> <span class="tag" title="Ensure excessive DML privileges are revoked">4.4</span> <span class="tag" title="Ensure that the default password changed for the cassandra role">5.2</span> <span class="tag" title="Ensure the cassandra and superuser roles are separate">5.3</span> <span class="tag" title="Ensure the default password is changed for the yugabyte superuser">5.7</span> <span class="tag" title="Ensure HBA configuration prohibits weak authentication methods">5.8</span> <span class="tag" title="Ensure login via &#34;host&#34; TCP/IP Socket is configured correctly">6.2</span> </div>
+</div>
+<div class="note bad">
+<b>Every control with a verdict, automated and manual: 33.3%.</b>
+13 of 39 pass. This is not the CIS score; it also counts the manual controls yuga-bench could decide.
+</div>
+<div class="note bad">
+<b>Beyond the CIS benchmark, in neither number.</b>
+2 pass, <span style="color:var(--fail);font-weight:600">1 fail</span>, 7 to review. See group X at the end.
+</div>
+
+
+<div class="scroll"><table class="profiles">
+<caption>By CIS profile</caption>
+<thead><tr><th scope="col">Profile</th><th scope="col">Checks</th><th scope="col">Pass</th><th scope="col">Fail</th><th scope="col">Warn</th><th scope="col">Info</th><th scope="col">Skip</th><th scope="col">Automated compliance</th></tr></thead>
+<tbody>
+<tr><th scope="row">Level 1</th><td>44</td><td style="color:var(--pass)">13</td><td style="color:var(--fail)">19</td><td style="color:var(--warn)">3</td><td style="color:var(--info)">5</td><td style="color:var(--skip)">4</td><td>46.2%</td></tr>
+<tr><th scope="row">Level 2 (L1-L2)</th><td>54</td><td style="color:var(--pass)">13</td><td style="color:var(--fail)">26</td><td style="color:var(--warn)">5</td><td style="color:var(--info)">6</td><td style="color:var(--skip)">4</td><td>41.4%</td></tr>
+</tbody>
+</table></div>
+
 <div class="filters" id="filters">
 <label><input type="checkbox" value="pass" checked> PASS</label>
 <label><input type="checkbox" value="fail" checked> FAIL</label>
@@ -55,10 +114,19 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 <label><input type="checkbox" value="info" checked> INFO</label>
 <label><input type="checkbox" value="skip" checked> SKIP</label>
 </div>
+<div class="tools">
+<input type="search" id="q" placeholder="Search controls, e.g. 5.7 or password" aria-label="Search controls">
+<button type="button" id="expand">Expand all</button>
+<button type="button" id="collapse">Collapse all</button>
+<button type="button" id="print">Print</button>
+<span id="count" aria-live="polite"></span>
+</div>
 
 
-<h2>1 Installation and Patches</h2>
-<details class="row" data-state="info">
+
+
+<h2 data-group="1">1 Installation and Patches<small>4 fail · 2 warn · 1 info</small></h2>
+<details class="row" data-state="info" data-group="1">
 <summary><span class="state info">INFO</span><span class="id">1.1</span><span>Ensure packages are obtained from authorized repositories</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -74,7 +142,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="warn">
+<details class="row" data-state="warn" data-group="1">
 <summary><span class="state warn">WARN</span><span class="id">1.2</span><span>Ensure systemd Service Files Are Enabled</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -82,7 +150,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 
-<dt>Audit</dt><dd>Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target.</dd>
+<dt>Audit</dt><dd>Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target. In a container there is no systemd; the result then points at the container runtime&#39;s restart policy.</dd>
 <dt>Remediation</dt><dd>Create a systemd unit for each YugabyteDB server running on the node and enable it (systemctl enable &lt;unit&gt;, or systemctl --user enable for YugabyteDB Anywhere user units).</dd>
 
 <dt>References</dt><dd><div><a href="https://man7.org/linux/man-pages/man1/systemctl.1.html">https://man7.org/linux/man-pages/man1/systemctl.1.html</a></div></dd>
@@ -90,7 +158,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="1">
 <summary><span class="state fail">FAIL</span><span class="id">1.3</span><span>Ensure Data Cluster Initialized Successfully</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -98,7 +166,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>master 10.0.0.5:7100 role=LEADER error=false</li><li>dead tservers: 1, under-replicated tablets: 0</li></ul></dd>
-<dt>Audit</dt><dd>Query the master web API (/api/v1/masters and /api/v1/health-check); all masters must be reachable with one leader and no tserver may be dead.</dd>
+<dt>Audit</dt><dd>Query the master web API (/api/v1/masters and /api/v1/health-check); all masters must be reachable with one leader and no tserver may be dead. Under-replicated tablets give a warning.</dd>
 <dt>Remediation</dt><dd>Investigate dead masters/tservers with yb-admin list_all_masters / list_all_tablet_servers and the troubleshooting guide.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/troubleshoot/">https://docs.yugabyte.com/preview/troubleshoot/</a></div></dd>
@@ -106,7 +174,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="1">
 <summary><span class="state fail">FAIL</span><span class="id">1.4</span><span>Ensure a separate user and group exist for YugabyteDB</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -122,15 +190,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="1">
 <summary><span class="state fail">FAIL</span><span class="id">1.5</span><span>Ensure latest version of YugabyteDB is installed</span>
 <span class="tag">L2</span></summary>
 <div class="body"><dl>
 <dt>Result</dt><dd>2.20 is end of life.</dd>
 <dt>Expected</dt><dd><code>a supported stable (LTS/STS) series</code></dd>
 <dt>Actual</dt><dd><code>2.20.1.0</code></dd>
-<dt>Evidence</dt><dd><ul class="ev"><li>running 2.20.1.0 (series 2.20, from test)</li><li>release data: releases.yaml updated 2026-11-30</li><li>2.20 LTS: released 2023-11-13, end of maintenance 2025-11-13, end of life 2026-05-13</li></ul></dd>
-<dt>Audit</dt><dd>Read the running version (/api/v1/version-info) and compare its release series with the support timeline in releases.yaml. Preview, end-of-maintenance and end-of-life series fail.</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>running 2.20.1.0 (series 2.20, from test)</li><li>release data: releases.yaml updated 2026-12-09</li><li>2.20 LTS: released 2023-11-13, end of maintenance 2025-11-13, end of life 2026-05-13</li></ul></dd>
+<dt>Audit</dt><dd>Read the running version (/api/v1/version-info) and compare its release series with the support timeline in releases.yaml. Preview, end-of-maintenance and end-of-life series fail. A supported series that is behind the latest patch recorded in releases.yaml gives a warning.</dd>
 <dt>Remediation</dt><dd>Upgrade to the latest maintenance release of a supported stable (LTS/STS) series, then promote AutoFlags and finalize the YSQL upgrade.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/manage/upgrade-deployment/">https://docs.yugabyte.com/preview/manage/upgrade-deployment/</a></div><div><a href="https://docs.yugabyte.com/stable/releases/ybdb-releases/">https://docs.yugabyte.com/stable/releases/ybdb-releases/</a></div></dd>
@@ -138,7 +206,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="1">
 <summary><span class="state fail">FAIL</span><span class="id">1.6</span><span>Ensure the YugabyteDB service is run as a non-root user</span>
 <span class="tag">L2</span></summary>
 <div class="body"><dl>
@@ -154,7 +222,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="warn">
+<details class="row" data-state="warn" data-group="1">
 <summary><span class="state warn">WARN</span><span class="id">1.7</span><span>Ensure clocks are synchronized on all nodes</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -162,15 +230,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>running: chronyd</li></ul></dd>
-<dt>Audit</dt><dd>Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized.</dd>
+<dt>Audit</dt><dd>Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized. A container uses its host&#39;s clock and cannot see the host&#39;s daemon, so there the result is a warning to check the host.</dd>
 <dt>Remediation</dt><dd>Install and enable chrony (or an equivalent) on every node and point it at the same reliable time sources.</dd>
 
 
 </dl></div>
 </details>
 
-<h2>2 Directory and File Permissions</h2>
-<details class="row" data-state="fail">
+<h2 data-group="2">2 Directory and File Permissions<small>1 fail</small></h2>
+<details class="row" data-state="fail" data-group="2">
 <summary><span class="state fail">FAIL</span><span class="id">2.1</span><span>Ensure the file permissions mask is correct</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -185,8 +253,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>3 Logging Monitoring and Auditing</h2>
-<details class="row" data-state="pass">
+<h2 data-group="3">3 Logging Monitoring and Auditing<small>12 pass · 9 fail · 4 skip</small></h2>
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.1</span><span>Ensure the log destinations are set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -202,7 +270,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.2</span><span>Ensure the filename pattern for log files is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -218,15 +286,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.3</span><span>Ensure the log file permissions are set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:log_file_mode = 0600</dd>
-<dt>Expected</dt><dd><code>in [0600, 0640]</code></dd>
+<dt>Result</dt><dd>log_file_mode = 0600 and no existing log file is more open.</dd>
+<dt>Expected</dt><dd><code>one of 0600, 0640, and no existing log file more open than that</code></dd>
 <dt>Actual</dt><dd><code>0600</code></dd>
-
-<dt>Audit</dt><dd>YSQL: SHOW log_file_mode;</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>log_file_mode = 0600</li></ul></dd>
+<dt>Audit</dt><dd>SHOW log_file_mode must be one of policy key log_file_modes, and no log file the logging collector already wrote (log_filename prefix, in log_directory) may be more open than those modes; the setting only applies to new files.</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;log_file_mode=&#39;0600&#39;&#34;.</dd>
 
 
@@ -234,7 +302,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.4</span><span>Ensure &#39;log_truncate_on_rotation&#39; is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -250,7 +318,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.5</span><span>Ensure the maximum log file lifetime is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -266,7 +334,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.6</span><span>Ensure the maximum log file size is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -282,13 +350,13 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
-<summary><span class="state pass">PASS</span><span class="id">3.1.7</span><span>Ensure the correct syslog facility is selected</span>
+<details class="row" data-state="skip" data-group="3">
+<summary><span class="state skip">SKIP</span><span class="id">3.1.7</span><span>Ensure the correct syslog facility is selected</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:syslog_facility = local0</dd>
-<dt>Expected</dt><dd><code>in [local0, local1, local2, local3, local4, local5, local6, local7]</code></dd>
-<dt>Actual</dt><dd><code>local0</code></dd>
+<dt>Result</dt><dd>not applicable: log_destination = stderr. The server does not log to syslog, so this setting has no effect.</dd>
+
+<dt>Actual</dt><dd><code>stderr</code></dd>
 
 <dt>Audit</dt><dd>YSQL: SHOW syslog_facility;</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;syslog_facility=&#39;local1&#39;&#34; to the facility your syslog routing expects.</dd>
@@ -298,13 +366,13 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
-<summary><span class="state pass">PASS</span><span class="id">3.1.8</span><span>Ensure syslog messages are not suppressed</span>
+<details class="row" data-state="skip" data-group="3">
+<summary><span class="state skip">SKIP</span><span class="id">3.1.8</span><span>Ensure syslog messages are not suppressed</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:syslog_sequence_numbers = on</dd>
-<dt>Expected</dt><dd><code>eq &#34;on&#34;</code></dd>
-<dt>Actual</dt><dd><code>on</code></dd>
+<dt>Result</dt><dd>not applicable: log_destination = stderr. The server does not log to syslog, so this setting has no effect.</dd>
+
+<dt>Actual</dt><dd><code>stderr</code></dd>
 
 <dt>Audit</dt><dd>YSQL: SHOW syslog_sequence_numbers;</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;syslog_sequence_numbers=&#39;on&#39;&#34;.</dd>
@@ -314,13 +382,13 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
-<summary><span class="state pass">PASS</span><span class="id">3.1.9</span><span>Ensure syslog messages are not lost due to size</span>
+<details class="row" data-state="skip" data-group="3">
+<summary><span class="state skip">SKIP</span><span class="id">3.1.9</span><span>Ensure syslog messages are not lost due to size</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:syslog_split_messages = on</dd>
-<dt>Expected</dt><dd><code>eq &#34;on&#34;</code></dd>
-<dt>Actual</dt><dd><code>on</code></dd>
+<dt>Result</dt><dd>not applicable: log_destination = stderr. The server does not log to syslog, so this setting has no effect.</dd>
+
+<dt>Actual</dt><dd><code>stderr</code></dd>
 
 <dt>Audit</dt><dd>YSQL: SHOW syslog_split_messages;</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;syslog_split_messages=&#39;on&#39;&#34;.</dd>
@@ -330,13 +398,13 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
-<summary><span class="state fail">FAIL</span><span class="id">3.1.10</span><span>Ensure the program name for YugabyteDB syslog messages is correct</span>
+<details class="row" data-state="skip" data-group="3">
+<summary><span class="state skip">SKIP</span><span class="id">3.1.10</span><span>Ensure the program name for YugabyteDB syslog messages is correct</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:syslog_ident = postgres, expected notin &#34;postgres&#34; AND regex &#34;^[A-Za-z0-9_.-]&#43;$&#34;</dd>
-<dt>Expected</dt><dd><code>notin &#34;postgres&#34; AND regex &#34;^[A-Za-z0-9_.-]&#43;$&#34;</code></dd>
-<dt>Actual</dt><dd><code>postgres</code></dd>
+<dt>Result</dt><dd>not applicable: log_destination = stderr. The server does not log to syslog, so this setting has no effect.</dd>
+
+<dt>Actual</dt><dd><code>stderr</code></dd>
 
 <dt>Audit</dt><dd>YSQL: SHOW syslog_ident;</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;syslog_ident=&#39;yugabyte&#39;&#34; so YugabyteDB messages are distinguishable in syslog.</dd>
@@ -346,7 +414,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.11</span><span>Ensure the correct messages are written to the server log</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -362,7 +430,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.12</span><span>Ensure the correct YSQL statements generating errors are recorded</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -378,7 +446,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.13</span><span>Ensure &#39;debug_print_parse&#39; is disabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -394,7 +462,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.14</span><span>Ensure &#39;debug_print_rewritten&#39; is disabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -410,7 +478,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.15</span><span>Ensure &#39;debug_print_plan&#39; is disabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -426,7 +494,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.16</span><span>Ensure &#39;debug_pretty_print&#39; is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -442,7 +510,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.17</span><span>Ensure &#39;log_connections&#39; is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -458,7 +526,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.18</span><span>Ensure &#39;log_disconnections&#39; is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -474,7 +542,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.19</span><span>Ensure &#39;log_error_verbosity&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -490,7 +558,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="pass">
+<details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.20</span><span>Ensure &#39;log_hostname&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -506,7 +574,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.21</span><span>Ensure &#39;log_line_prefix&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -522,7 +590,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.22</span><span>Ensure &#39;log_statement&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -538,7 +606,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.1.23</span><span>Ensure &#39;log_timezone&#39; is set correctly</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -554,7 +622,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.2</span><span>Ensure the YugabyteDB Audit Extension (pgAudit) is enabled</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -570,23 +638,23 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="3">
 <summary><span class="state fail">FAIL</span><span class="id">3.3</span><span>Ensure that auditing is enabled for YCQL</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>yb-tserver --ycql_enable_audit_log (default) = false, expected eq &#34;true&#34;</dd>
-<dt>Expected</dt><dd><code>eq &#34;true&#34;</code></dd>
+<dt>Result</dt><dd>ycql_enable_audit_log = false, expected true</dd>
+<dt>Expected</dt><dd><code>true</code></dd>
 <dt>Actual</dt><dd><code>false</code></dd>
-<dt>Evidence</dt><dd><ul class="ev"><li>value taken from command line/flagfile or compiled-in default</li></ul></dd>
-<dt>Audit</dt><dd>yb-tserver flag --ycql_enable_audit_log (curl http://&lt;tserver&gt;:9000/api/v1/varz)</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-tserver --ycql_enable_audit_log=false (default)</li></ul></dd>
+<dt>Audit</dt><dd>ycql_enable_audit_log must be true on the yb-tserver. A ycql_audit_included_* or ycql_audit_excluded_* flag that narrows what is recorded (other than the excluded system keyspaces) gives a warning.</dd>
 <dt>Remediation</dt><dd>Start yb-tserver with --ycql_enable_audit_log=true and tune the ycql_audit_* flags.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/audit-logging/audit-logging-ycql/">https://docs.yugabyte.com/preview/secure/audit-logging/audit-logging-ycql/</a></div></dd>
 </dl></div>
 </details>
 
-<h2>4 User Access and Authorization</h2>
-<details class="row" data-state="info">
+<h2 data-group="4">4 User Access and Authorization<small>2 fail · 1 warn · 2 info</small></h2>
+<details class="row" data-state="info" data-group="4">
 <summary><span class="state info">INFO</span><span class="id">4.1</span><span>Ensure sudo is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -602,15 +670,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="warn">
+<details class="row" data-state="warn" data-group="4">
 <summary><span class="state warn">WARN</span><span class="id">4.2</span><span>Ensure excessive administrative privileges are revoked</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>1 role(s) outside ysql_admin_roles hold administrative attributes; confirm each is required.</dd>
+<dt>Result</dt><dd>1 role(s) outside ysql_admin_roles hold administrative attributes or belong to a privileged role; confirm each is required.</dd>
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>appuser: CREATEROLE,CREATEDB (login=true)</li></ul></dd>
-<dt>Audit</dt><dd>List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS that are not in policy key ysql_admin_roles.</dd>
+<dt>Audit</dt><dd>List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS, and roles that are members, directly or through another role, of a superuser role or of pg_execute_server_program, pg_read_server_files or pg_write_server_files, that are not in policy key ysql_admin_roles.</dd>
 <dt>Remediation</dt><dd>ALTER ROLE &lt;role&gt; NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS for application roles; split owner (DDL) and user (DML) roles.</dd>
 
 
@@ -618,7 +686,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="4">
 <summary><span class="state fail">FAIL</span><span class="id">4.3</span><span>Ensure excessive function privileges are revoked</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -634,15 +702,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="4">
 <summary><span class="state fail">FAIL</span><span class="id">4.4</span><span>Ensure excessive DML privileges are revoked</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>1 table(s) grant DML to PUBLIC</dd>
+<dt>Result</dt><dd>1 grant(s) give DML to PUBLIC</dd>
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>app: public.customer -&gt; PUBLIC [DELETE,INSERT,UPDATE]</li></ul></dd>
-<dt>Audit</dt><dd>In every database, list INSERT/UPDATE/DELETE/TRUNCATE grants on user tables to roles other than the table owner and superusers, for review with the application owners.</dd>
+<dt>Audit</dt><dd>In every database, list INSERT/UPDATE/DELETE/TRUNCATE grants on user tables to roles other than the table owner and superusers, for review with the application owners. Column-level grants and default privileges for future tables are included; any of these given to PUBLIC fails.</dd>
 <dt>Remediation</dt><dd>REVOKE INSERT, UPDATE, DELETE ON &lt;table&gt; FROM &lt;role&gt; for every grant that is not required.</dd>
 
 
@@ -650,7 +718,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="info">
+<details class="row" data-state="info" data-group="4">
 <summary><span class="state info">INFO</span><span class="id">4.5</span><span>Ensure Row Level Security (RLS) is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -658,15 +726,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 
-<dt>Audit</dt><dd>List tables with RLS enabled/forced and their policies, and non-superuser roles with BYPASSRLS. Tables named in policy key rls_required_tables must have RLS enabled.</dd>
+<dt>Audit</dt><dd>List tables with RLS enabled/forced and their policies, and non-superuser roles with BYPASSRLS. Tables named in policy key rls_required_tables must have RLS enabled. A table with RLS enabled and no policy gives a warning.</dd>
 <dt>Remediation</dt><dd>ALTER TABLE &lt;t&gt; ENABLE ROW LEVEL SECURITY; CREATE POLICY ...; ALTER ROLE &lt;r&gt; NOBYPASSRLS for unauthorized roles.</dd>
 
 
 </dl></div>
 </details>
 
-<h2>5 Access Control / Password Policies</h2>
-<details class="row" data-state="fail">
+<h2 data-group="5">5 Access Control / Password Policies<small>7 fail · 1 warn · 1 info</small></h2>
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.1</span><span>Ensure that authentication is enabled for YCQL interface of the YugabyteDB</span>
 <span class="tag">L2</span></summary>
 <div class="body"><dl>
@@ -682,7 +750,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.2</span><span>Ensure that the default password changed for the cassandra role</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -698,7 +766,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.3</span><span>Ensure the cassandra and superuser roles are separate</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -714,7 +782,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="info">
+<details class="row" data-state="info" data-group="5">
 <summary><span class="state info">INFO</span><span class="id">5.4</span><span>Ensure there are no unnecessary roles or excessive privileges</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -730,7 +798,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="warn">
+<details class="row" data-state="warn" data-group="5">
 <summary><span class="state warn">WARN</span><span class="id">5.5</span><span>Ensure that YCQL only listens for network connections on authorized interfaces</span>
 <span class="tag">L2</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -746,7 +814,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.6</span><span>Ensure ysql_enable_auth is set to true</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -762,7 +830,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.7</span><span>Ensure the default password is changed for the yugabyte superuser</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -770,7 +838,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 
-<dt>Audit</dt><dd>Attempt a YSQL TCP login as yugabyte/yugabyte, and check pg_authid for an empty or default MD5 password for the yugabyte role. Disable the login probe with --no-probes.</dd>
+<dt>Audit</dt><dd>Attempt a YSQL TCP login as yugabyte/yugabyte, and check pg_authid for an empty or default password for the yugabyte role and for any other login role whose password is its own name. Disable the login probe with --no-probes.</dd>
 <dt>Remediation</dt><dd>ALTER ROLE yugabyte WITH PASSWORD &#39;&lt;strong password&gt;&#39;; store it in your secrets manager.</dd>
 
 
@@ -778,15 +846,15 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.8</span><span>Ensure HBA configuration prohibits weak authentication methods</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>1 HBA rule(s) use trust/md5/password: line 1: host all all all trust</dd>
+<dt>Result</dt><dd>1 HBA rule(s) use trust/md5/password/ident: line 1: host all all all trust</dd>
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>line 1: host all all all trust</li></ul></dd>
-<dt>Audit</dt><dd>Read pg_hba_file_rules; any md5 or password rule, or trust on anything other than &#39;local ... yugabyte&#39;, fails.</dd>
+<dt>Audit</dt><dd>Read pg_hba_file_rules; any md5 or password rule, ident on a TCP rule, or trust on anything other than &#39;local ... yugabyte&#39;, fails. A line the server could not parse gives a warning.</dd>
 <dt>Remediation</dt><dd>Set --ysql_hba_conf_csv to use scram-sha-256/cert/ldap, e.g. &#34;local all yugabyte trust,hostssl all all 0.0.0.0/0 scram-sha-256&#34;.</dd>
 
 
@@ -794,23 +862,23 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="5">
 <summary><span class="state fail">FAIL</span><span class="id">5.9</span><span>Ensure password_encryption is set to scram-sha-256</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:password_encryption = md5, expected eq &#34;scram-sha-256&#34;</dd>
-<dt>Expected</dt><dd><code>eq &#34;scram-sha-256&#34;</code></dd>
+<dt>Result</dt><dd>password_encryption = md5, expected scram-sha-256; 1 role(s) still have an MD5 password hash: yugabyte</dd>
+<dt>Expected</dt><dd><code>scram-sha-256, and no password stored as MD5</code></dd>
 <dt>Actual</dt><dd><code>md5</code></dd>
-
-<dt>Audit</dt><dd>YSQL: SHOW password_encryption;</dd>
-<dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;password_encryption=scram-sha-256&#34; and reset existing MD5 passwords.</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>password_encryption = md5</li></ul></dd>
+<dt>Audit</dt><dd>SHOW password_encryption must be scram-sha-256, and no role in pg_authid may still have an MD5 password hash (the setting only applies to passwords set afterwards). Reading pg_authid needs a superuser.</dd>
+<dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;password_encryption=scram-sha-256&#34;, then reset the password of every role that still has an MD5 hash (ALTER ROLE &lt;role&gt; PASSWORD &#39;...&#39;).</dd>
 
 
 </dl></div>
 </details>
 
-<h2>6 Connection and Login</h2>
-<details class="row" data-state="info">
+<h2 data-group="6">6 Connection and Login<small>1 fail · 1 info</small></h2>
+<details class="row" data-state="info" data-group="6">
 <summary><span class="state info">INFO</span><span class="id">6.1</span><span>Ensure login via &#34;local&#34; UNIX Domain Socket is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -826,7 +894,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="6">
 <summary><span class="state fail">FAIL</span><span class="id">6.2</span><span>Ensure login via &#34;host&#34; TCP/IP Socket is configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -834,23 +902,23 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>line 1: host all all all trust</li></ul></dd>
-<dt>Audit</dt><dd>Review host/hostssl/hostnossl rules; trust, password and ident must not be used for TCP logins, md5 should be replaced by scram-sha-256, and superuser access should require hostssl.</dd>
+<dt>Audit</dt><dd>Review host/hostssl/hostnossl rules; trust, password and ident must not be used for TCP logins, md5 should be replaced by scram-sha-256, and no rule may accept a login without TLS (a plain host rule does, unless an earlier &#39;hostnossl all all all reject&#39; rule comes first).</dd>
 <dt>Remediation</dt><dd>Use hostssl ... scram-sha-256 (or cert) rules and a hostnossl ... reject rule for privileged roles in --ysql_hba_conf_csv.</dd>
 
 
 </dl></div>
 </details>
 
-<h2>7 YugabyteDB Settings</h2>
-<details class="row" data-state="fail">
-<summary><span class="state fail">FAIL</span><span class="id">7.1</span><span>Ensure security-relevant runtime GFlags are configured correctly</span>
+<h2 data-group="7">7 YugabyteDB Settings<small>1 pass · 2 fail · 1 info</small></h2>
+<details class="row" data-state="pass" data-group="7">
+<summary><span class="state pass">PASS</span><span class="id">7.1</span><span>Ensure security-relevant runtime GFlags are configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>7 parameter(s) do not match: log_connections=&#34;off&#34; (required: on); log_disconnections=&#34;off&#34; (required: on); shared_preload_libraries=&#34;pg_stat_statements,yb_pg_metrics&#34; (required: includes pgaudit); password_encryption=&#34;md5&#34; (required: scram-sha-256); ssl=&#34;off&#34; (required: on); log_line_prefix=&#34;%m [%p] &#34; (required: includes required escapes); log_statement=&#34;none&#34; (required: ddl, mod or all)</dd>
+<dt>Result</dt><dd>The parameters only this control judges match. 7 other mismatch(es) are counted under their own controls; see the evidence.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>ignore_system_indexes [sighup] = &#34;off&#34;, required off: ok</li><li>jit_debugging_support [sighup] = &#34;off&#34;, required off: ok</li><li>jit_profiling_support [sighup] = &#34;off&#34;, required off: ok</li><li>log_connections [sighup] = &#34;off&#34;, required on: MISMATCH</li><li>log_disconnections [sighup] = &#34;off&#34;, required on: MISMATCH</li><li>allow_system_table_mods [sighup] = &#34;off&#34;, required off: ok</li><li>logging_collector [sighup] = &#34;on&#34;, required on: ok</li><li>shared_preload_libraries [sighup] = &#34;pg_stat_statements,yb_pg_metrics&#34;, required includes pgaudit: MISMATCH</li><li>password_encryption [sighup] = &#34;md5&#34;, required scram-sha-256: MISMATCH</li><li>ssl [sighup] = &#34;off&#34;, required on: MISMATCH</li><li>log_hostname [sighup] = &#34;off&#34;, required off: ok</li><li>log_line_prefix [sighup] = &#34;%m [%p] &#34;, required includes required escapes: MISMATCH</li><li>log_statement [sighup] = &#34;none&#34;, required ddl, mod or all: MISMATCH</li><li>log_error_verbosity [sighup] = &#34;default&#34;, required default or verbose: ok</li><li>session_preload_libraries [sighup] = &#34;&#34;, required empty: ok</li><li>local_preload_libraries [sighup] = &#34;&#34;, required empty: ok</li></ul></dd>
-<dt>Audit</dt><dd>Compare the security-relevant pg_settings listed in the benchmark against their required values.</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>ignore_system_indexes [sighup] = &#34;off&#34;, required off: ok</li><li>jit_debugging_support [sighup] = &#34;off&#34;, required off: ok</li><li>jit_profiling_support [sighup] = &#34;off&#34;, required off: ok</li><li>log_connections [sighup] = &#34;off&#34;, required on: MISMATCH, counted under 3.1.17</li><li>log_disconnections [sighup] = &#34;off&#34;, required on: MISMATCH, counted under 3.1.18</li><li>allow_system_table_mods [sighup] = &#34;off&#34;, required off: ok</li><li>logging_collector [sighup] = &#34;on&#34;, required on: ok</li><li>shared_preload_libraries [sighup] = &#34;pg_stat_statements,yb_pg_metrics&#34;, required includes pgaudit: MISMATCH, counted under 3.2</li><li>password_encryption [sighup] = &#34;md5&#34;, required scram-sha-256: MISMATCH, counted under 5.9</li><li>ssl [sighup] = &#34;off&#34;, required on: MISMATCH, counted under 7.3</li><li>log_hostname [sighup] = &#34;off&#34;, required off: ok (judged by 3.1.20)</li><li>log_line_prefix [sighup] = &#34;%m [%p] &#34;, required includes required escapes: MISMATCH, counted under 3.1.21</li><li>log_statement [sighup] = &#34;none&#34;, required ddl, mod or all: MISMATCH, counted under 3.1.22</li><li>log_error_verbosity [sighup] = &#34;default&#34;, required default or verbose: ok (judged by 3.1.19)</li><li>session_preload_libraries [sighup] = &#34;&#34;, required empty: ok</li><li>local_preload_libraries [sighup] = &#34;&#34;, required empty: ok</li></ul></dd>
+<dt>Audit</dt><dd>Compare the security-relevant pg_settings listed in the benchmark against their required values. Settings that another control already judges (3.1.17-3.1.22, 3.2, 5.9, 7.3) are shown here and counted there, so one wrong setting is one failure.</dd>
 <dt>Remediation</dt><dd>Set the failing parameters with --ysql_pg_conf_csv on every yb-tserver and restart.</dd>
 
 
@@ -858,7 +926,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="7">
 <summary><span class="state fail">FAIL</span><span class="id">7.2</span><span>Ensure TLS is enabled and configured correctly: server to server</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -866,7 +934,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>yb-master --use_node_to_node_encryption=false (default)</li><li>yb-master --allow_insecure_connections=true (default)</li><li>yb-tserver --use_node_to_node_encryption=false (default)</li><li>yb-tserver --allow_insecure_connections=true (default)</li></ul></dd>
-<dt>Audit</dt><dd>use_node_to_node_encryption=true and allow_insecure_connections=false on every local yb-master and yb-tserver.</dd>
+<dt>Audit</dt><dd>use_node_to_node_encryption=true and allow_insecure_connections=false on every local yb-master and yb-tserver; ssl_protocols must not allow anything older than TLS 1.2; certificates in certs_dir must not be expired (warning within policy key tls_cert_expiry_warn_days) and private keys must not be readable by group or others.</dd>
 <dt>Remediation</dt><dd>Provision node certificates and start masters and tservers with --use_node_to_node_encryption=true --allow_insecure_connections=false --certs_dir=&lt;dir&gt;.</dd>
 <dt>Note</dt><dd>The benchmark&#39;s audit step shows SHOW ssl, which reflects client-to-server TLS (7.3). yuga-bench evaluates the server-to-server flags named in the remediation instead.</dd>
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/">https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/</a></div></dd>
@@ -874,7 +942,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="fail">
+<details class="row" data-state="fail" data-group="7">
 <summary><span class="state fail">FAIL</span><span class="id">7.3</span><span>Ensure TLS is enabled and configured correctly: client to server</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
@@ -882,7 +950,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>yb-tserver --use_client_to_server_encryption=false (default)</li><li>yb-tserver --allow_insecure_connections=true (default)</li><li>ysql ssl = off</li></ul></dd>
-<dt>Audit</dt><dd>SHOW ssl must be on, and the tserver must have use_client_to_server_encryption=true and allow_insecure_connections=false.</dd>
+<dt>Audit</dt><dd>SHOW ssl must be on, and the tserver must have use_client_to_server_encryption=true and allow_insecure_connections=false; ssl_min_protocol_version must be TLSv1.2 or later; certificates in certs_for_client_dir (or certs_dir) must not be expired and private keys must not be readable by group or others. ssl_ciphers is shown for review.</dd>
 <dt>Remediation</dt><dd>Start yb-tserver with --use_client_to_server_encryption=true --allow_insecure_connections=false --certs_for_client_dir=&lt;dir&gt;.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/tls-encryption/client-to-server/">https://docs.yugabyte.com/preview/secure/tls-encryption/client-to-server/</a></div></dd>
@@ -890,7 +958,7 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </details>
 
 
-<details class="row" data-state="info">
+<details class="row" data-state="info" data-group="7">
 <summary><span class="state info">INFO</span><span class="id">7.4</span><span>Ensure the pgcrypto extension is installed and configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -905,8 +973,8 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 </dl></div>
 </details>
 
-<h2>8 Special Configuration Considerations</h2>
-<details class="row" data-state="warn">
+<h2 data-group="8">8 Special Configuration Considerations<small>1 warn</small></h2>
+<details class="row" data-state="warn" data-group="8">
 <summary><span class="state warn">WARN</span><span class="id">8.1</span><span>Ensure base backups are configured and functional</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
@@ -914,18 +982,217 @@ code,.ev{font-family:ui-monospace,Menlo,monospace;font-size:12.5px}.ev li{margin
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /opt/yb/bin/yb-admin</li></ul></dd>
-<dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.</dd>
-<dt>Remediation</dt><dd>Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
+<dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, at least one snapshot must be COMPLETE, and each schedule&#39;s newest snapshot must be younger than twice its interval.</dd>
+<dt>Remediation</dt><dd>Create a snapshot schedule for every database and keyspace (yb-admin create_snapshot_schedule &lt;interval&gt; &lt;retention&gt; ysql.&lt;db&gt;) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 
 <dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/">https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/</a></div></dd>
 </dl></div>
 </details>
 
+<h2 data-group="X">X Beyond the CIS benchmark (not in the CIS score)<small>2 pass · 1 fail · 7 warn · 1 skip</small></h2>
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.1</span><span>Ensure the server web UIs and metrics endpoints are not open to the network</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>Web endpoint without a login, reachable from the network: yb-master web UI on 0.0.0.0:7000, yb-tserver web UI on 0.0.0.0:9000. They show flags, tables, metrics and logs to anyone who can reach the port. Confirm a firewall restricts these ports.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-master web UI on 0.0.0.0:7000: password file not set, TLS certificate not set</li><li>yb-tserver web UI on 0.0.0.0:9000: password file not set, TLS certificate not set</li></ul></dd>
+<dt>Audit</dt><dd>Read webserver_interface, webserver_port, webserver_password_file and webserver_certificate_file of every local yb-master and yb-tserver, and the addresses the YSQL metrics (13000), YCQL metrics (12000) and yugabyted UI (15433) ports really listen on. A web UI bound to a non-loopback address with no password answers anyone who can reach the port, over plain HTTP, even when TLS is on for the database. It shows flags, tables, tablets and logs.</dd>
+<dt>Remediation</dt><dd>Restrict the web ports (7000, 9000, 12000, 13000, 15433) to the monitoring and admin hosts with a firewall or security group, or bind them to a management interface (--webserver_interface). Where it fits your monitoring, also set --webserver_password_file and --webserver_certificate_file.</dd>
+<dt>Note</dt><dd>yuga-bench cannot see firewalls or security groups, so an exposed binding is a WARN for you to confirm, not a FAIL.</dd>
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.2</span><span>Ensure data is encrypted at rest</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>yb-admin is_encryption_enabled failed: command not found: yb-admin is_encryption_enabled: </dd>
+
+
+
+<dt>Audit</dt><dd>Run yb-admin is_encryption_enabled. CIS 7.4 only asks about pgcrypto; this reports whether cluster-wide encryption at rest is on.</dd>
+<dt>Remediation</dt><dd>Enable encryption at rest (yb-admin add_universe_key_to_all_masters, rotate_universe_key_in_memory; or through YugabyteDB Anywhere with a KMS), or confirm that the data volumes are encrypted by the platform.</dd>
+<dt>Note</dt><dd>Volume encryption by the operating system or the cloud provider is not visible to yuga-bench, so &#34;off&#34; is a WARN for you to confirm.</dd>
+<dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/encryption-at-rest/">https://docs.yugabyte.com/preview/secure/encryption-at-rest/</a></div></dd>
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.3</span><span>Ensure data and WAL directories are not accessible to other OS users</span>
+<span class="tag">Beyond CIS</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>fs_data_dirs is not known for the servers on this node</dd>
+<dt>Expected</dt><dd><code>no access for other OS users; owned by the server account</code></dd>
+
+
+<dt>Audit</dt><dd>For every directory in fs_data_dirs and fs_wal_dirs, the directory itself, or yb-data and pg_data inside it, must give no access to &#34;others&#34; and must belong to the account that runs the servers. CIS 2.1 only checks the umask, which does not change files that already exist.</dd>
+<dt>Remediation</dt><dd>chmod o-rwx &lt;data dir&gt; for every directory in fs_data_dirs and fs_wal_dirs, and chown them to the YugabyteDB OS user.</dd>
+
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="fail" data-group="X">
+<summary><span class="state fail">FAIL</span><span class="id">X.4</span><span>Ensure server-to-server connections require a client certificate</span>
+<span class="tag">Beyond CIS</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>yb-master RPC is neither encrypted nor authenticated (see 7.2); yb-tserver RPC is neither encrypted nor authenticated (see 7.2). Anyone who can reach the RPC ports can run administrative commands such as yb-admin.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-master --node_to_node_encryption_use_client_certificates=false ()</li><li>yb-tserver --node_to_node_encryption_use_client_certificates=false ()</li></ul></dd>
+<dt>Audit</dt><dd>node_to_node_encryption_use_client_certificates must be true on every local yb-master and yb-tserver. CIS 7.2 turns on encryption, which proves the server to the client; without this flag the server accepts any client, so anyone who can reach the RPC ports (7100, 9100) and holds the public CA certificate can run yb-admin commands.</dd>
+<dt>Remediation</dt><dd>Start every yb-master and yb-tserver with --node_to_node_encryption_use_client_certificates=true (all nodes need node certificates signed by the cluster CA; change it with a rolling restart), and restrict the RPC ports to the cluster&#39;s own hosts.</dd>
+
+<dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/">https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/</a></div></dd>
+</dl></div>
+</details>
+
+
+<details class="row" data-state="skip" data-group="X">
+<summary><span class="state skip">SKIP</span><span class="id">X.5</span><span>Ensure the CA private key is not stored on database nodes</span>
+<span class="tag">Beyond CIS</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>not applicable: no certificate directory is configured (see 7.2)</dd>
+
+
+
+<dt>Audit</dt><dd>Look in certs_dir and certs_for_client_dir for the private key of a CA certificate, and in the directory where yuga-hardening keeps the key of a CA it generated (a WARN, since it is closed to the database user but still on the node). A node needs its own key and the CA certificate; with the CA key, whoever compromises one node can issue certificates for every node and client.</dd>
+<dt>Remediation</dt><dd>Move the CA private key (ca.key) off the node to where certificates are issued (an offline host, a vault or your PKI). Keep ca.crt.</dd>
+
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.6</span><span>Ensure password logins are protected against guessing</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>login profiles are off, so failed logins never lock an account; passwordcheck is not loaded, so weak passwords are accepted. If logins are checked by LDAP or certificates, confirm that system enforces this instead.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-tserver --ysql_enable_profile=false ()</li><li>0 login profile(s), attached to 0 role(s)</li></ul></dd>
+<dt>Audit</dt><dd>Check that login profiles are enabled (ysql_enable_profile) and attached to roles, so failed attempts lock an account, and that passwordcheck is in shared_preload_libraries, so weak passwords are refused. The benchmark&#39;s password section covers neither.</dd>
+<dt>Remediation</dt><dd>Start yb-tserver with --ysql_enable_profile=true, CREATE PROFILE &lt;name&gt; LIMIT FAILED_LOGIN_ATTEMPTS &lt;n&gt;, and ALTER ROLE &lt;role&gt; PROFILE &lt;name&gt; for every login role. Add passwordcheck to shared_preload_libraries.</dd>
+<dt>Note</dt><dd>Where logins are checked by LDAP or by certificates, that system enforces this and the WARN can be accepted.</dd>
+<dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/enable-authentication/ysql-login-profiles/">https://docs.yugabyte.com/preview/secure/enable-authentication/ysql-login-profiles/</a></div></dd>
+</dl></div>
+</details>
+
+
+<details class="row" data-state="pass" data-group="X">
+<summary><span class="state pass">PASS</span><span class="id">X.7</span><span>Ensure PUBLIC cannot create objects in the public schema</span>
+<span class="tag">Beyond CIS</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>PUBLIC cannot create objects in the public schema of any database.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>2 database(s) checked</li></ul></dd>
+<dt>Audit</dt><dd>In every database, PUBLIC must not have CREATE on schema public. Releases based on PostgreSQL 11 grant it by default, which lets any role plant objects that other users run by accident (CVE-2018-1058).</dd>
+<dt>Remediation</dt><dd>REVOKE CREATE ON SCHEMA public FROM PUBLIC; in every database, including template1 so new databases inherit it.</dd>
+
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="pass" data-group="X">
+<summary><span class="state pass">PASS</span><span class="id">X.8</span><span>Ensure core dumps of the server processes are restricted</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>Core dumps are off for the server processes.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-master core file size limit: 0</li><li>yb-tserver core file size limit: 0</li><li>kernel.core_pattern: core</li></ul></dd>
+<dt>Audit</dt><dd>Read the core file size limit of every local yb-master and yb-tserver from /proc/&lt;pid&gt;/limits, and kernel.core_pattern. A core file is a copy of the process memory, which holds table data in clear, passwords and encryption keys, also when encryption at rest is on.</dd>
+<dt>Remediation</dt><dd>Start the servers with a core file size limit of 0 (LimitCORE=0 in the systemd unit, or ulimit -c 0), or send core files to a directory only root can read and remove them once they have been analysed.</dd>
+<dt>Note</dt><dd>Core files help diagnose crashes, so keeping them on a restricted path is a valid choice; that is why this is a WARN to confirm. In a container, kernel.core_pattern is the host&#39;s.</dd>
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.9</span><span>Ensure PUBLIC cannot connect to every database</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>Every role can connect to 1 database(s): app. A role made for one application can log in to the others and read whatever PUBLIC may read there. Confirm this is intended.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>app: PUBLIC CONNECT=true TEMP=true</li><li>postgres: PUBLIC CONNECT=true TEMP=true</li></ul></dd>
+<dt>Audit</dt><dd>List the databases on which PUBLIC holds CONNECT, other than templates, postgres and system_platform. PostgreSQL grants it on every new database, so a role created for one application can log in to all the others. CIS 4.4 reads table privileges, not database privileges.</dd>
+<dt>Remediation</dt><dd>REVOKE CONNECT, TEMPORARY ON DATABASE &lt;db&gt; FROM PUBLIC; then GRANT CONNECT ON DATABASE &lt;db&gt; TO the roles that need it.</dd>
+
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.10</span><span>Ensure login roles have a connection limit and their passwords expire</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>1 login role(s) have no connection limit, so one of them can use up every connection: app; 1 password(s) never expire: app. Accept this where passwords are rotated by another system or connections are capped by a pooler.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>app: superuser=false connection limit=-1 password=true no expiry=true</li><li>yugabyte: superuser=true connection limit=-1 password=true no expiry=false</li><li>yb_global_views_user: superuser=false connection limit=-1 password=false no expiry=true</li><li>3 login role(s), 1 of them superuser</li></ul></dd>
+<dt>Audit</dt><dd>For every role that can log in, read rolconnlimit and rolvaliduntil from pg_authid. Without a connection limit one role can use up every connection of the node; a password with no expiry stays valid for as long as nobody changes it. Superusers are listed as evidence, since a connection limit does not bind them.</dd>
+<dt>Remediation</dt><dd>ALTER ROLE &lt;role&gt; CONNECTION LIMIT &lt;n&gt;; ALTER ROLE &lt;role&gt; VALID UNTIL &#39;&lt;date&gt;&#39;; for every login role.</dd>
+<dt>Note</dt><dd>Accept the WARN where passwords are rotated by another system (LDAP, a vault) or connections are capped by a connection pooler.</dd>
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.11</span><span>Ensure YSQL sessions cannot access files on the node</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>A superuser session can read and write files on this node as the database OS user (COPY to and from server files, pg_read_file, file_fdw), so a stolen superuser password also exposes the node&#39;s files. Turn it off unless server-side COPY is in use.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-tserver --ysql_disable_server_file_access=false (default)</li></ul></dd>
+<dt>Audit</dt><dd>ysql_disable_server_file_access must be true on the local yb-tserver. With the default (false), a superuser session can read and write files on the node as the database OS user through COPY, pg_read_file and file_fdw.</dd>
+<dt>Remediation</dt><dd>Start yb-tserver with --ysql_disable_server_file_access=true, unless server-side COPY to or from files is in use.</dd>
+
+<dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/reference/configuration/yb-tserver/">https://docs.yugabyte.com/preview/reference/configuration/yb-tserver/</a></div></dd>
+</dl></div>
+</details>
+
 </main>
 <script>
-document.getElementById('filters').addEventListener('change',function(){
-  var on={};this.querySelectorAll('input').forEach(function(i){on[i.value]=i.checked});
-  document.querySelectorAll('.row').forEach(function(r){r.style.display=on[r.dataset.state]?'':'none'});
-});
+(function(){
+  var rows=[].slice.call(document.querySelectorAll('.row'));
+  var q=document.getElementById('q'),count=document.getElementById('count');
+  function apply(){
+    var on={};document.querySelectorAll('#filters input[value]').forEach(function(i){on[i.value]=i.checked});
+    var chg=document.getElementById('chg'),only=chg&&chg.checked;
+    var term=q.value.trim().toLowerCase(),shown=0,groups={};
+    rows.forEach(function(r){
+      var ok=on[r.dataset.state]&&(!only||r.dataset.changed)&&(!term||r.textContent.toLowerCase().indexOf(term)>=0);
+      r.style.display=ok?'':'none';
+      if(ok){shown++;groups[r.dataset.group]=1}
+    });
+    document.querySelectorAll('h2[data-group]').forEach(function(h){h.style.display=groups[h.dataset.group]?'':'none'});
+    count.textContent=shown===rows.length?'':shown+' of '+rows.length+' controls shown';
+  }
+  function setOpen(v){rows.forEach(function(r){if(r.style.display!=='none')r.open=v})}
+  document.getElementById('filters').addEventListener('change',apply);
+  q.addEventListener('input',apply);
+  document.getElementById('expand').addEventListener('click',function(){setOpen(true)});
+  document.getElementById('collapse').addEventListener('click',function(){setOpen(false)});
+  document.getElementById('print').addEventListener('click',function(){window.print()});
+  
+  
+  var was;
+  window.addEventListener('beforeprint',function(){was=rows.map(function(r){return r.open});setOpen(true)});
+  window.addEventListener('afterprint',function(){if(was)rows.forEach(function(r,i){r.open=was[i]})});
+})();
 </script>
 </body></html>

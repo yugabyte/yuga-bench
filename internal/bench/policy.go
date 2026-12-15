@@ -74,6 +74,42 @@ func (p Policy) Merge(other Policy) error {
 	return nil
 }
 
+// Overrides lists the keys of other whose value differs from p, sorted by
+// key. Call it before Merge. Keys p does not have are left to Merge to reject.
+//
+// Reports never contain passwords, so the values of *_credentials keys (the
+// default logins tried by 5.2 and 5.7) are not shown.
+func (p Policy) Overrides(other Policy) []PolicyOverride {
+	var out []PolicyOverride
+	for k, v := range other {
+		def, ok := p[k]
+		if !ok || policyValue(def) == policyValue(v) {
+			continue
+		}
+		o := PolicyOverride{Key: k, Default: policyValue(def), Value: policyValue(v)}
+		if strings.HasSuffix(k, "_credentials") {
+			o.Default, o.Value = redacted, redacted
+		}
+		out = append(out, o)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+const redacted = "(not shown)"
+
+// policyValue renders a policy value on one line, as YAML flow style would.
+func policyValue(v any) string {
+	if l, ok := v.([]any); ok {
+		parts := make([]string, len(l))
+		for i, e := range l {
+			parts[i] = fmt.Sprint(e)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
+	return fmt.Sprint(v)
+}
+
 // LoadPolicyFile reads a user policy override file.
 func LoadPolicyFile(path string) (Policy, error) {
 	data, err := os.ReadFile(path)

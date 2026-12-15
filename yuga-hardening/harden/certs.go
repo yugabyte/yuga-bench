@@ -31,16 +31,55 @@ func HaveCerts(dir, host string) bool {
 	return true
 }
 
-// GenerateCerts creates a private CA (reused if ca.key exists) and a node
-// certificate for host and the extra names/IPs. It is meant for clusters
-// without an organisational CA; production clusters should pass --certs-dir
-// with certificates from their own CA.
-func GenerateCerts(dir, host string, names []string, validity time.Duration) error {
+// DefaultCAKeyDir is where the private key of a generated CA is kept. It is
+// outside the certificate directory, which the database user owns, so that
+// taking over the database account does not give away the key that signs
+// certificates for every node (yuga-bench X.5).
+const DefaultCAKeyDir = "/var/lib/yuga-hardening/ca"
+
+// MoveCAKey moves ca.key out of the certificate directory into caKeyDir,
+// which only the user running yuga-hardening can read. It reports whether
+// there was a key to move.
+func MoveCAKey(certsDir, caKeyDir string) (bool, error) {
+	old := filepath.Join(certsDir, "ca.key")
+	data, err := os.ReadFile(old)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := os.MkdirAll(caKeyDir, 0o700); err != nil {
+		return false, err
+	}
+	if err := os.Chmod(caKeyDir, 0o700); err != nil { //nolint:gosec // G302: a directory, closed to everyone but its owner
+		return false, err
+	}
+	// Written afresh, not renamed: the new file belongs to this user and
+	// not to whoever owned the certificate directory.
+	if err := os.WriteFile(filepath.Join(caKeyDir, "ca.key"), data, 0o600); err != nil { //nolint:gosec // G703: the operator's --ca-key-dir
+		return false, err
+	}
+	return true, os.Remove(old)
+}
+
+// GenerateCerts creates a private CA (reused if its key is in caKeyDir) and a
+// node certificate for host and the extra names/IPs. The CA's private key
+// goes to caKeyDir, never to dir. It is meant for clusters without an
+// organisational CA; production clusters should pass --certs-dir with
+// certificates from their own CA.
+func GenerateCerts(dir, caKeyDir, host string, names []string, validity time.Duration) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	if err := os.MkdirAll(caKeyDir, 0o700); err != nil {
+		return err
+	}
+	if _, err := MoveCAKey(dir, caKeyDir); err != nil {
+		return err
+	}
 	caPath, crtPath, keyPath := CertFiles(dir, host)
-	caKeyPath := filepath.Join(dir, "ca.key")
+	caKeyPath := filepath.Join(caKeyDir, "ca.key")
 
 	caCert, caKey, err := loadCA(caPath, caKeyPath)
 	if err != nil {

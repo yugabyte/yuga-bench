@@ -92,8 +92,12 @@ func (s Settings) TLSFlags() map[string]string {
 		"use_node_to_node_encryption":     "true",
 		"use_client_to_server_encryption": "true",
 		"allow_insecure_connections":      "false",
-		"certs_dir":                       s.CertsDir,
-		"certs_for_client_dir":            s.CertsDir,
+		// Encryption alone proves the server to the client. This makes the
+		// server ask for the client's certificate too, so the RPC ports stop
+		// answering yb-admin from anyone who holds only ca.crt (X.4).
+		"node_to_node_encryption_use_client_certificates": "true",
+		"certs_dir":            s.CertsDir,
+		"certs_for_client_dir": s.CertsDir,
 	}
 }
 

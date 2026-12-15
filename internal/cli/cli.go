@@ -3,6 +3,7 @@ package cli
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -49,8 +50,11 @@ type options struct {
 	noRem   bool
 	noTot   bool
 
-	exitCode   int
-	failOnWarn bool
+	exitCode         int
+	noExtras         bool
+	failOnWarn       bool
+	baseline         string
+	failOnRegression bool
 
 	hostRoot    string
 	masterURL   string
@@ -129,6 +133,8 @@ func addRunFlags(c *cobra.Command, o *options) {
 	f.BoolVar(&o.noTot, "nototals", false, "omit totals from text output")
 	f.IntVar(&o.exitCode, "exit-code", 0, "exit with this code when any check FAILs")
 	f.BoolVar(&o.failOnWarn, "fail-on-warn", false, "treat WARN as FAIL for --exit-code")
+	f.StringVar(&o.baseline, "baseline", "", "JSON report of an earlier scan; the report shows what changed since")
+	f.BoolVar(&o.failOnRegression, "fail-on-regression", false, "exit non-zero when a check is worse than in --baseline (--exit-code, or 1)")
 
 	f.StringVar(&o.hostRoot, "host-root", "/", "host filesystem root (use /host when running in a container)")
 	f.StringVar(&o.masterURL, "master-url", "", "master web UI base URL (default: derived from flags)")
@@ -136,6 +142,7 @@ func addRunFlags(c *cobra.Command, o *options) {
 	f.StringVar(&o.webCA, "web-ca", "", "CA bundle for HTTPS web UIs")
 	f.BoolVar(&o.webInsecure, "web-insecure-skip-verify", false, "do not verify web UI TLS certificates")
 	f.DurationVar(&o.timeout, "timeout", 10*time.Second, "timeout for each network operation")
+	f.BoolVar(&o.noExtras, "no-extras", false, "do not run the checks beyond the CIS benchmark (group X)")
 	f.BoolVar(&o.noProbes, "no-probes", false, "do not attempt logins with default credentials (5.2, 5.7)")
 
 	f.BoolVar(&o.skipYSQL, "skip-ysql", false, "do not connect to YSQL")
@@ -170,6 +177,17 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 	start := time.Now()
 	if o.level != 1 && o.level != 2 {
 		return fmt.Errorf("--level must be 1 or 2")
+	}
+	if o.failOnRegression && o.baseline == "" {
+		return errors.New("--fail-on-regression needs --baseline")
+	}
+	// Read the baseline before scanning: a bad file should fail at once.
+	var base *bench.Report
+	if o.baseline != "" {
+		var err error
+		if base, err = bench.LoadBaseline(o.baseline); err != nil {
+			return fmt.Errorf("--baseline: %w", err)
+		}
 	}
 	src, conf, err := loadConfig(o.configDir)
 	if err != nil {
@@ -208,14 +226,33 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 	if err := checks.Validate(b.Controls); err != nil {
 		return err
 	}
+	if o.noExtras {
+		b.Extras = nil
+	}
+	if b.Extras != nil {
+		if err := checks.Validate(b.Extras); err != nil {
+			return err
+		}
+	}
+	policy := &bench.PolicyInfo{Source: bench.DefaultPolicySource, Definitions: o.configDir}
 	if o.policyFile != "" {
-		p, err := bench.LoadPolicyFile(o.policyFile)
+		data, err := os.ReadFile(o.policyFile)
 		if err != nil {
 			return err
 		}
+		p, err := bench.ParsePolicy(data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", o.policyFile, err)
+		}
+		policy.Source = o.policyFile
+		policy.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+		policy.Overrides = b.Policy.Overrides(p)
 		if err := b.Policy.Merge(p); err != nil {
 			return fmt.Errorf("%s: %w", o.policyFile, err)
 		}
+	}
+	if w := node.DuplicateWarning(); w != "" {
+		warnings = append(warnings, w)
 	}
 	for _, s := range []*collect.Server{node.Master, node.TServer} {
 		if s == nil {
@@ -256,8 +293,9 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 		}
 	}
 
-	results := checks.Run(ctx, env, b.Controls, checks.Filter{Level: o.level, Include: o.include,
-		Exclude: o.exclude, SkipManual: o.skipManual})
+	filter := checks.Filter{Level: o.level, Include: o.include, Exclude: o.exclude, SkipManual: o.skipManual}
+	results := checks.Run(ctx, env, b.Controls, filter)
+	extras := checks.RunExtras(ctx, env, b.Extras, filter)
 	if c, ok := env.YSQL.(interface{ Close() }); ok {
 		c.Close()
 	}
@@ -268,11 +306,15 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 			Benchmark: b.ID, BenchmarkVersion: b.Controls.Version, BenchmarkTitle: b.Controls.Title,
 			Hostname: node.Hostname, Roles: node.Roles(), YBVersion: node.Version, Level: o.level,
 			StartedAt: start, Duration: time.Since(start).Round(time.Millisecond).String(),
-			Connections: conns, Warnings: warnings,
+			Connections: conns, Warnings: warnings, Policy: policy,
 		},
 		Results: results,
+		Extras:  extras,
 	}
 	rep.Tally()
+	if base != nil {
+		rep.Compare(base, o.baseline)
+	}
 
 	w := stdout
 	color := !o.noColor && o.output == "" && isTerminal(stdout)
@@ -294,6 +336,16 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 	if o.output != "" {
 		fmt.Fprintf(stderr, "Report written to %s (PASS %d, FAIL %d, WARN %d, INFO %d, SKIP %d)\n",
 			o.output, rep.Totals.Pass, rep.Totals.Fail, rep.Totals.Warn, rep.Totals.Info, rep.Totals.Skip)
+		if c := rep.Comparison; c != nil {
+			fmt.Fprintf(stderr, "Since the baseline: %d regressed, %d improved\n", c.Regressed, c.Improved)
+		}
+	}
+	if o.failOnRegression && rep.Comparison.Regressed > 0 {
+		code := o.exitCode
+		if code == 0 {
+			code = 1
+		}
+		return ExitError{Code: code}
 	}
 	if o.exitCode != 0 && (rep.Totals.Fail > 0 || (o.failOnWarn && rep.Totals.Warn > 0)) {
 		return ExitError{Code: o.exitCode}

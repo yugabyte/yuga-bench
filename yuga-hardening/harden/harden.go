@@ -35,6 +35,7 @@ type Options struct {
 	OSGroup              string
 	StateDir             string
 	CertsDir             string // bring-your-own certificates
+	CAKeyDir             string // where the generated CA's private key is kept
 	CertValidity         time.Duration
 	YCQLAdminRole        string
 	SnapshotIntervalMin  int
@@ -86,6 +87,10 @@ func Prepare(ctx context.Context, node *collect.Node, opts Options, out io.Write
 	if node.TServer == nil {
 		return nil, errors.New("no yb-tserver on this node; run yuga-hardening on a DB node")
 	}
+	// Changing the wrong node is worse than changing none.
+	if w := node.DuplicateWarning(); w != "" {
+		return nil, errors.New(w + "; yuga-hardening changes one node and will not guess which")
+	}
 	e := &Env{Node: node, Opts: opts, Out: out, Runner: node.Runner, Settings: DefaultSettings()}
 	rpc, _, _ := node.TServer.Flag("rpc_bind_addresses")
 	e.Host, _ = collect.SplitHostPortDefault(rpc, "")
@@ -116,6 +121,9 @@ func Prepare(ctx context.Context, node *collect.Node, opts Options, out io.Write
 		} else {
 			e.Opts.StateDir = "/opt/yugabyte/hardening"
 		}
+	}
+	if e.Opts.CAKeyDir == "" {
+		e.Opts.CAKeyDir = DefaultCAKeyDir
 	}
 	e.Settings.CertsDir = e.Opts.CertsDir
 	if e.Settings.CertsDir == "" {
@@ -159,7 +167,7 @@ func Steps(e *Env) []Step {
 	if e.Target == TargetYugabyted {
 		steps = append(steps,
 			Step{Name: "ownership", Controls: []string{"1.6"},
-				Summary: fmt.Sprintf("give %s ownership of %s, %s and the install's openssl-config", e.Opts.OSUser, e.BaseDir, e.Opts.StateDir),
+				Summary: fmt.Sprintf("give %s ownership of %s, %s and the install's openssl-config; close the data directories to other OS users", e.Opts.OSUser, e.BaseDir, e.Opts.StateDir),
 				Apply:   stepOwnership},
 			Step{Name: "restart", Controls: []string{"1.2", "1.6", "2.1", "all flags"},
 				Summary: fmt.Sprintf("restart 'yugabyted start --secure' in the foreground as %s with umask 077 (systemd unit when available)", e.Opts.OSUser),

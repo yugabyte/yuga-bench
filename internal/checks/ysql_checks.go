@@ -3,7 +3,10 @@ package checks
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/yugabyte/yuga-bench/internal/bench"
@@ -25,6 +28,8 @@ func init() {
 	register("runtime_parameters", checkRuntimeParameters)
 	register("tls_client_to_server", checkTLSClient)
 	register("pgcrypto", checkPgcrypto)
+	register("password_encryption", checkPasswordEncryption)
+	register("log_file_mode", checkLogFileMode)
 }
 
 // missingEscapes returns the required log_line_prefix escapes not present in
@@ -54,6 +59,67 @@ func checkLogLinePrefix(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 		return o
 	}
 	o.State, o.Reason = bench.Pass, fmt.Sprintf("log_line_prefix %q contains all required escapes", v.Text)
+	return o
+}
+
+// 3.1.3
+func checkLogFileMode(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	v, err := env.Setting(ctx, "log_file_mode")
+	if err != nil {
+		return unavailable("YSQL", err)
+	}
+	allowed := env.Policy.Strings("log_file_modes")
+	o := Outcome{Actual: v.Text, Expected: "one of " + strings.Join(allowed, ", ") + ", and no existing log file more open than that",
+		Source: "ysql:log_file_mode", Evidence: []string{"log_file_mode = " + v.Text}}
+	var problems []string
+	if !contains(allowed, v.Text) {
+		problems = append(problems, fmt.Sprintf("log_file_mode = %s, expected one of %s", v.Text, strings.Join(allowed, ", ")))
+	}
+	// The setting applies to files created from now on. Look at the files
+	// the logging collector already wrote.
+	var ceiling os.FileMode
+	for _, m := range allowed {
+		if n, err := strconv.ParseUint(m, 8, 32); err == nil {
+			ceiling |= os.FileMode(n)
+		}
+	}
+	dir, _ := env.Setting(ctx, "log_directory")
+	name, _ := env.Setting(ctx, "log_filename")
+	prefix, _, _ := strings.Cut(name.Text, "%")
+	if dir.Text != "" && prefix != "" && ceiling != 0 {
+		d := dir.Text
+		if !filepath.IsAbs(d) {
+			if dd, _ := env.Setting(ctx, "data_directory"); dd.Text != "" {
+				d = filepath.Join(dd.Text, d)
+			}
+		}
+		entries, err := os.ReadDir(env.Node.Host.Path(d))
+		if err != nil {
+			o.Evidence = append(o.Evidence, fmt.Sprintf("existing log files not checked: %v", err))
+		} else {
+			var loose []string
+			checked := 0
+			for _, e := range entries {
+				info, err := e.Info()
+				if err != nil || !info.Mode().IsRegular() || !strings.HasPrefix(e.Name(), prefix) {
+					continue
+				}
+				checked++
+				if mode := info.Mode().Perm(); mode&^ceiling != 0 {
+					loose = append(loose, fmt.Sprintf("%s (%04o)", e.Name(), mode))
+				}
+			}
+			o.Evidence = append(o.Evidence, fmt.Sprintf("%d existing log file(s) named %s* in %s checked", checked, prefix, d))
+			if len(loose) > 0 {
+				problems = append(problems, fmt.Sprintf("%d existing log file(s) in %s are more open than %04o: %s", len(loose), d, ceiling, strings.Join(capList(loose, 10), ", ")))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		o.State, o.Reason = bench.Fail, strings.Join(problems, "; ")
+		return o
+	}
+	o.State, o.Reason = bench.Pass, "log_file_mode = "+v.Text+" and no existing log file is more open."
 	return o
 }
 
@@ -159,10 +225,37 @@ func checkAdminPrivileges(ctx context.Context, env *Env, _ *bench.Check) Outcome
 			extra = append(extra, line)
 		}
 	}
-	if len(extra) > 0 {
-		return warn(fmt.Sprintf("%d role(s) outside ysql_admin_roles hold administrative attributes; confirm each is required.", len(extra)), capList(extra, 50)...)
+	// Membership gives the same power as the attribute: a member of a
+	// superuser role can SET ROLE to it, and the server-file and
+	// server-program roles reach the operating system. Membership through
+	// another role counts the same, so the chain is followed.
+	members, merr := env.YSQL.Query(ctx, "", `
+		WITH RECURSIVE held AS (
+			SELECT a.member, a.roleid FROM pg_auth_members a
+			UNION
+			SELECT h.member, a.roleid FROM held h JOIN pg_auth_members a ON a.member = h.roleid
+		)
+		SELECT m.rolname AS member, r.rolname AS granted
+		FROM held h
+		JOIN pg_roles r ON r.oid = h.roleid
+		JOIN pg_roles m ON m.oid = h.member
+		WHERE (r.rolsuper OR r.rolname IN ('pg_execute_server_program', 'pg_read_server_files', 'pg_write_server_files'))
+		  AND m.rolname !~ '^pg_'
+		ORDER BY 1, 2`)
+	if merr != nil {
+		ev = append(ev, "role memberships not checked: "+merr.Error())
 	}
-	return pass("Only approved roles hold administrative attributes.", capList(ev, 50)...)
+	for _, r := range members {
+		line := fmt.Sprintf("%s: member of %s, directly or through another role", r["member"], r["granted"])
+		ev = append(ev, line)
+		if !contains(allowed, r["member"]) {
+			extra = append(extra, line)
+		}
+	}
+	if len(extra) > 0 {
+		return warn(fmt.Sprintf("%d role(s) outside ysql_admin_roles hold administrative attributes or belong to a privileged role; confirm each is required.", len(extra)), capList(extra, 50)...)
+	}
+	return pass("Only approved roles hold administrative attributes or belong to privileged roles.", capList(ev, 50)...)
 }
 
 // forEachDB runs fn for every connectable database.
@@ -254,13 +347,59 @@ func checkDMLPrivileges(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 		if err != nil {
 			return err
 		}
-		for _, r := range rows {
-			line := fmt.Sprintf("%s: %s -> %s [%s]", db, r["tbl"], r["grantee"], r["privs"])
+		add := func(what string, r collect.Row) {
+			line := fmt.Sprintf("%s: %s -> %s [%s]", db, what, r["grantee"], r["privs"])
 			if r["grantee"] == "PUBLIC" {
 				public = append(public, line)
 			} else {
 				grants = append(grants, line)
 			}
+		}
+		for _, r := range rows {
+			add(r["tbl"], r)
+		}
+		// Default privileges decide what tables created later will grant,
+		// so a table list that is clean today says nothing about them.
+		defaults, err := env.YSQL.Query(ctx, db, `
+			SELECT pg_get_userbyid(d.defaclrole) AS owner,
+			       COALESCE(n.nspname, 'every schema') AS schema,
+			       CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+			       string_agg(DISTINCT a.privilege_type, ',') AS privs
+			FROM pg_default_acl d
+			LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+			CROSS JOIN LATERAL aclexplode(d.defaclacl) a
+			WHERE d.defaclobjtype = 'r'
+			  AND a.grantee <> d.defaclrole
+			  AND a.privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
+			GROUP BY 1, 2, 3
+			ORDER BY 1, 2, 3`)
+		if err != nil {
+			return fmt.Errorf("default privileges: %w", err)
+		}
+		for _, r := range defaults {
+			add(fmt.Sprintf("future tables of %s in %s (default privileges)", r["owner"], r["schema"]), r)
+		}
+		// A grant on single columns does not appear in the table ACL.
+		columns, err := env.YSQL.Query(ctx, db, `
+			SELECT n.nspname || '.' || c.relname || '.' || at.attname AS col,
+			       CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+			       string_agg(DISTINCT a.privilege_type, ',') AS privs
+			FROM pg_attribute at
+			JOIN pg_class c ON c.oid = at.attrelid
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			CROSS JOIN LATERAL aclexplode(at.attacl) a
+			WHERE at.attacl IS NOT NULL AND NOT at.attisdropped
+			  AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+			  AND a.grantee <> c.relowner
+			  AND a.privilege_type IN ('INSERT', 'UPDATE')
+			  AND NOT COALESCE((SELECT rolsuper FROM pg_roles r WHERE r.oid = a.grantee), false)
+			GROUP BY 1, 2
+			ORDER BY 1, 2`)
+		if err != nil {
+			return fmt.Errorf("column privileges: %w", err)
+		}
+		for _, r := range columns {
+			add("column "+r["col"], r)
 		}
 		return nil
 	})
@@ -273,7 +412,7 @@ func checkDMLPrivileges(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	}
 	switch {
 	case len(public) > 0:
-		return fail(fmt.Sprintf("%d table(s) grant DML to PUBLIC", len(public)), ev...)
+		return fail(fmt.Sprintf("%d grant(s) give DML to PUBLIC", len(public)), ev...)
 	case len(grants) > 0:
 		return warn(fmt.Sprintf("%d non-owner DML grant(s); review each with the application owner", len(grants)), ev...)
 	case len(errs) > 0:
@@ -289,7 +428,7 @@ func checkRLS(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	}
 	required := env.Policy.Strings("rls_required_tables")
 	enabled := map[string]bool{}
-	var ev []string
+	var ev, empty []string
 	errs, err := forEachDB(ctx, env, func(db string) error {
 		rows, err := env.YSQL.Query(ctx, db, `
 			SELECT n.nspname || '.' || c.relname AS tbl,
@@ -303,6 +442,9 @@ func checkRLS(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 		}
 		for _, r := range rows {
 			enabled[r["tbl"]] = true
+			if r["policies"] == "0" {
+				empty = append(empty, db+": "+r["tbl"])
+			}
 			ev = append(ev, fmt.Sprintf("%s: %s RLS enabled (forced=%s, policies=%s)", db, r["tbl"], r["forced"], r["policies"]))
 		}
 		return nil
@@ -338,10 +480,68 @@ func checkRLS(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 		return fail(strings.Join(problems, "; "), ev...)
 	case len(bypass) > 0:
 		return warn("Non-superuser roles can bypass RLS; confirm they are authorized.", ev...)
+	case len(empty) > 0:
+		return warn(fmt.Sprintf("%d table(s) have RLS enabled but no policy, so every role except the owner sees no rows; this usually means the policies were never created: %s", len(empty), strings.Join(capList(empty, 20), ", ")), ev...)
 	case len(enabled) == 0:
 		return info("No tables use RLS. Confirm with the data owner that none require it (list them in rls_required_tables).", ev...)
 	}
 	return info(fmt.Sprintf("%d table(s) use RLS; review policies against business requirements.", len(enabled)), ev...)
+}
+
+// maxHashChecks bounds the roles whose hash is tested against guesses; a
+// SCRAM verifier costs 4096 hash rounds per guess.
+const maxHashChecks = 500
+
+// authRoles returns every non-system role with its stored password hash.
+// It needs a superuser connection.
+func authRoles(ctx context.Context, env *Env) ([]collect.Row, error) {
+	if env.YSQL == nil {
+		return nil, errYSQL{env.YSQLErr}.error()
+	}
+	return env.YSQL.Query(ctx, "", `
+		SELECT rolname, COALESCE(rolpassword, '') AS pw,
+		       rolcanlogin::text AS canlogin, rolsuper::text AS super
+		FROM pg_authid
+		WHERE rolname !~ '^pg_'
+		ORDER BY rolname = 'yugabyte' DESC, rolcanlogin DESC, rolname`)
+}
+
+// 5.9
+func checkPasswordEncryption(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	v, err := env.Setting(ctx, "password_encryption")
+	if err != nil {
+		return unavailable("YSQL", err)
+	}
+	o := Outcome{Actual: v.Text, Expected: "scram-sha-256, and no password stored as MD5", Source: "ysql:password_encryption",
+		Evidence: []string{"password_encryption = " + v.Text}}
+	var problems []string
+	if !strings.EqualFold(strings.TrimSpace(v.Text), "scram-sha-256") {
+		problems = append(problems, fmt.Sprintf("password_encryption = %s, expected scram-sha-256", v.Text))
+	}
+	// The setting only governs passwords set from now on. Hashes stored
+	// before it was changed stay MD5 until each password is reset.
+	rows, err := authRoles(ctx, env)
+	if err != nil {
+		o.Evidence = append(o.Evidence, "stored password hashes not checked (pg_authid needs a superuser): "+err.Error())
+	} else {
+		var md5 []string
+		for _, r := range rows {
+			if strings.HasPrefix(r["pw"], "md5") {
+				md5 = append(md5, r["rolname"])
+			}
+		}
+		if len(md5) > 0 {
+			problems = append(problems, fmt.Sprintf("%d role(s) still have an MD5 password hash: %s", len(md5), strings.Join(capList(md5, 20), ", ")))
+		} else {
+			o.Evidence = append(o.Evidence, fmt.Sprintf("no MD5 password hash among %d role(s)", len(rows)))
+		}
+	}
+	if len(problems) > 0 {
+		o.State, o.Reason = bench.Fail, strings.Join(problems, "; ")
+		return o
+	}
+	o.State, o.Reason = bench.Pass, "password_encryption is scram-sha-256 and no stored password uses MD5."
+	return o
 }
 
 // 5.7
@@ -358,20 +558,57 @@ func checkYSQLDefaultPassword(ctx context.Context, env *Env, _ *bench.Check) Out
 	}
 	checkedSomething := false
 	if env.YSQL != nil {
-		rows, err := env.YSQL.Query(ctx, "", `SELECT rolname, COALESCE(rolpassword, '') AS pw FROM pg_authid WHERE rolname = 'yugabyte'`)
+		rows, err := authRoles(ctx, env)
 		if err != nil {
 			ev = append(ev, "pg_authid not readable (connect as a superuser to inspect the stored hash): "+err.Error())
-		} else if len(rows) == 1 {
-			checkedSomething = true
-			pw := rows[0]["pw"]
-			switch {
-			case pw == "":
-				problems = append(problems, "the yugabyte role has no password set")
-			case pgauth.Matches(pw, "yugabyte", "yugabyte"):
-				problems = append(problems, "the yugabyte role's stored password hash matches the default password")
-			default:
-				ev = append(ev, "yugabyte role password hash does not match the default")
+		}
+		guesses := map[string][]string{}
+		for _, cred := range env.Policy.Strings("ysql_default_credentials") {
+			if user, pass, ok := strings.Cut(cred, ":"); ok {
+				guesses[user] = append(guesses[user], pass)
 			}
+		}
+		for i, r := range rows {
+			name, pw := r["rolname"], r["pw"]
+			if name == "yugabyte" {
+				checkedSomething = true
+				switch {
+				case pw == "":
+					problems = append(problems, "the yugabyte role has no password set")
+				case pgauth.Matches(pw, "yugabyte", "yugabyte"):
+					problems = append(problems, "the yugabyte role's stored password hash matches the default password")
+				default:
+					ev = append(ev, "yugabyte role password hash does not match the default")
+				}
+				continue
+			}
+			if !isTrue(r["canlogin"]) {
+				continue
+			}
+			if pw == "" {
+				if isTrue(r["super"]) {
+					ev = append(ev, fmt.Sprintf("login superuser %s has no password: password logins are refused, but a trust or peer HBA rule would admit it", name))
+				}
+				continue
+			}
+			if i >= maxHashChecks {
+				continue
+			}
+			// The other roles: a password equal to the role name is as
+			// guessable as the shipped default.
+			for _, guess := range append([]string{name}, guesses[name]...) {
+				if pgauth.Matches(pw, name, guess) {
+					what := "is the role name"
+					if guess != name {
+						what = "is a known default"
+					}
+					problems = append(problems, fmt.Sprintf("the password of login role %s %s", name, what))
+					break
+				}
+			}
+		}
+		if len(rows) > maxHashChecks {
+			ev = append(ev, fmt.Sprintf("only the first %d roles were tested for guessable passwords", maxHashChecks))
 		}
 	}
 	if env.Probes {
@@ -530,12 +767,17 @@ func checkHBAWeak(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	if err != nil {
 		return unavailable("HBA rules", err)
 	}
-	var bad, ev []string
+	var bad, invalid, ev []string
 	for _, r := range rules {
 		ev = append(ev, r.String())
 		m := strings.ToLower(r.Method)
 		switch {
+		case r.Error != "":
+			invalid = append(invalid, r.String())
 		case m == "md5" || m == "password":
+			bad = append(bad, r.String())
+		case m == "ident" && r.Type != "local":
+			// ident over TCP trusts whatever the client's machine says.
 			bad = append(bad, r.String())
 		case m == "trust" && !(r.Type == "local" && isYugabyteOnly(r.User)):
 			bad = append(bad, r.String())
@@ -543,7 +785,11 @@ func checkHBAWeak(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	}
 	o := Outcome{Source: src, Evidence: ev}
 	if len(bad) > 0 {
-		o.State, o.Reason = bench.Fail, fmt.Sprintf("%d HBA rule(s) use trust/md5/password: %s", len(bad), strings.Join(bad, "; "))
+		o.State, o.Reason = bench.Fail, fmt.Sprintf("%d HBA rule(s) use trust/md5/password/ident: %s", len(bad), strings.Join(bad, "; "))
+		return o
+	}
+	if len(invalid) > 0 {
+		o.State, o.Reason = bench.Warn, fmt.Sprintf("%d HBA line(s) are invalid, so the server is not applying the file as written: %s", len(invalid), strings.Join(invalid, "; "))
 		return o
 	}
 	o.State, o.Reason = bench.Pass, "No HBA rule uses a weak authentication method."
@@ -585,17 +831,24 @@ func checkHBAHost(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	if err != nil {
 		return unavailable("HBA rules", err)
 	}
-	var ev, bad, weak []string
-	hostssl := false
+	var ev, bad, weak, plain []string
+	// Rules are matched top down. A plain "host" rule also matches
+	// connections without TLS, so it lets a client skip TLS unless an
+	// earlier rule already rejects every non-TLS connection.
+	noTLSRejected := false
 	for _, r := range rules {
 		if !strings.HasPrefix(r.Type, "host") {
 			continue
 		}
 		ev = append(ev, r.String())
-		if r.Type == "hostssl" {
-			hostssl = true
+		m := strings.ToLower(r.Method)
+		if r.Type == "hostnossl" && m == "reject" && hbaAll(r.Database) && hbaAll(r.User) && hbaAnyAddress(r.Address) {
+			noTLSRejected = true
 		}
-		switch strings.ToLower(r.Method) {
+		if (r.Type == "host" || r.Type == "hostnossl") && m != "reject" && !noTLSRejected {
+			plain = append(plain, r.String())
+		}
+		switch m {
 		case "trust", "password", "ident":
 			bad = append(bad, r.String())
 		case "md5":
@@ -608,49 +861,68 @@ func checkHBAHost(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 		o.State, o.Reason = bench.Fail, "TCP rules use trust/password/ident: "+strings.Join(bad, "; ")
 	case len(weak) > 0:
 		o.State, o.Reason = bench.Warn, "TCP rules use md5 (replace with scram-sha-256): "+strings.Join(weak, "; ")
-	case !hostssl && len(ev) > 0:
-		o.State, o.Reason = bench.Warn, "No hostssl rules: TCP logins are not required to use TLS."
+	case len(plain) > 0:
+		o.State, o.Reason = bench.Warn, fmt.Sprintf("%d TCP rule(s) accept logins without TLS (use hostssl, or put a 'hostnossl all all all reject' rule first): %s", len(plain), strings.Join(plain, "; "))
 	default:
 		o.State, o.Reason = bench.Info, "TCP HBA rules use strong methods; review addresses and roles against policy."
 	}
 	return o
 }
 
+func hbaAll(s string) bool { return strings.Trim(strings.TrimSpace(s), "{}") == "all" }
+
+func hbaAnyAddress(a string) bool {
+	switch strings.TrimSpace(a) {
+	case "all", "0.0.0.0", "0.0.0.0/0", "::", "::/0":
+		return true
+	}
+	return false
+}
+
 type paramRule struct {
 	name string
 	desc string
 	ok   func(v string, p bench.Policy) bool
+	// coveredBy names the control that already judges this setting. 7.1
+	// shows such a setting and leaves the verdict to that control, so one
+	// wrong setting is one failure and not two.
+	coveredBy string
+}
+
+func covered(by string, r paramRule) paramRule {
+	r.coveredBy = by
+	return r
 }
 
 func eqRule(name, want string) paramRule {
-	return paramRule{name, want, func(v string, _ bench.Policy) bool { return strings.EqualFold(strings.TrimSpace(v), want) }}
+	return paramRule{name: name, desc: want, ok: func(v string, _ bench.Policy) bool { return strings.EqualFold(strings.TrimSpace(v), want) }}
 }
 
 var runtimeRules = []paramRule{
 	eqRule("ignore_system_indexes", "off"),
 	eqRule("jit_debugging_support", "off"),
 	eqRule("jit_profiling_support", "off"),
-	eqRule("log_connections", "on"),
-	eqRule("log_disconnections", "on"),
+	covered("3.1.17", eqRule("log_connections", "on")),
+	covered("3.1.18", eqRule("log_disconnections", "on")),
 	eqRule("allow_system_table_mods", "off"),
 	eqRule("logging_collector", "on"),
-	{"shared_preload_libraries", "includes pgaudit", func(v string, _ bench.Policy) bool {
+	covered("3.2", paramRule{name: "shared_preload_libraries", desc: "includes pgaudit", ok: func(v string, _ bench.Policy) bool {
 		return contains(splitCSV(v), "pgaudit")
-	}},
-	eqRule("password_encryption", "scram-sha-256"),
-	eqRule("ssl", "on"),
-	eqRule("log_hostname", "off"),
-	{"log_line_prefix", "includes required escapes", func(v string, p bench.Policy) bool {
+	}}),
+	covered("5.9", eqRule("password_encryption", "scram-sha-256")),
+	covered("7.3", eqRule("ssl", "on")),
+	covered("3.1.20", eqRule("log_hostname", "off")),
+	covered("3.1.21", paramRule{name: "log_line_prefix", desc: "includes required escapes", ok: func(v string, p bench.Policy) bool {
 		return len(missingEscapes(v, p.Strings("log_line_prefix_escapes"))) == 0
-	}},
-	{"log_statement", "ddl, mod or all", func(v string, _ bench.Policy) bool {
+	}}),
+	covered("3.1.22", paramRule{name: "log_statement", desc: "ddl, mod or all", ok: func(v string, _ bench.Policy) bool {
 		return contains([]string{"ddl", "mod", "all"}, strings.ToLower(v))
-	}},
-	{"log_error_verbosity", "default or verbose", func(v string, _ bench.Policy) bool {
+	}}),
+	covered("3.1.19", paramRule{name: "log_error_verbosity", desc: "default or verbose", ok: func(v string, _ bench.Policy) bool {
 		return contains([]string{"default", "verbose"}, strings.ToLower(v))
-	}},
-	{"session_preload_libraries", "empty", func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
-	{"local_preload_libraries", "empty", func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
+	}}),
+	{name: "session_preload_libraries", desc: "empty", ok: func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
+	{name: "local_preload_libraries", desc: "empty", ok: func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
 }
 
 // 7.1
@@ -671,6 +943,7 @@ func checkRuntimeParameters(ctx context.Context, env *Env, _ *bench.Check) Outco
 		got[r["name"]] = r
 	}
 	var ev, bad []string
+	elsewhere := 0
 	for _, rule := range runtimeRules {
 		r, ok := got[rule.name]
 		if !ok {
@@ -678,7 +951,14 @@ func checkRuntimeParameters(ctx context.Context, env *Env, _ *bench.Check) Outco
 			continue
 		}
 		status := "ok"
-		if !rule.ok(r["setting"], env.Policy) {
+		switch match := rule.ok(r["setting"], env.Policy); {
+		case match && rule.coveredBy != "":
+			status = "ok (judged by " + rule.coveredBy + ")"
+		case match:
+		case rule.coveredBy != "":
+			status = "MISMATCH, counted under " + rule.coveredBy
+			elsewhere++
+		default:
 			status = "MISMATCH"
 			bad = append(bad, fmt.Sprintf("%s=%q (required: %s)", rule.name, r["setting"], rule.desc))
 		}
@@ -691,6 +971,9 @@ func checkRuntimeParameters(ctx context.Context, env *Env, _ *bench.Check) Outco
 	}
 	if len(bad) > 0 {
 		return fail(fmt.Sprintf("%d parameter(s) do not match: %s", len(bad), strings.Join(bad, "; ")), ev...)
+	}
+	if elsewhere > 0 {
+		return pass(fmt.Sprintf("The parameters only this control judges match. %d other mismatch(es) are counted under their own controls; see the evidence.", elsewhere), ev...)
 	}
 	return pass("All security-relevant runtime parameters match the required values.", ev...)
 }
@@ -717,10 +1000,41 @@ func checkTLSClient(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	} else {
 		ev = append(ev, "YSQL 'SHOW ssl' not checked: "+err.Error())
 	}
-	if len(problems) > 0 {
-		return fail("Client-to-server TLS is not enforced: "+strings.Join(problems, "; "), ev...)
+	if minv, err := env.Setting(ctx, "ssl_min_protocol_version"); err == nil && minv.Text != "" {
+		ev = append(ev, "ysql ssl_min_protocol_version = "+minv.Text)
+		if v := strings.ToLower(minv.Text); v == "tlsv1" || v == "tlsv1.1" {
+			problems = append(problems, "YSQL accepts "+minv.Text+" (ssl_min_protocol_version); require TLSv1.2 or later")
+		}
 	}
-	return pass("Client-to-server TLS is enabled and insecure connections are refused.", ev...)
+	if c, err := env.Setting(ctx, "ssl_ciphers"); err == nil && c.Text != "" {
+		note := ""
+		if weak := weakCipherTokens(c.Text); len(weak) > 0 {
+			note = " (allows " + strings.Join(weak, ", ") + " suites; review against policy)"
+		}
+		ev = append(ev, "ysql ssl_ciphers = "+c.Text+note)
+	}
+	if p := oldProtocols(s); p != "" {
+		problems = append(problems, "yb-tserver "+p)
+	}
+	tlsOn := len(problems) == 0
+	dir, _, _ := s.Flag("certs_for_client_dir")
+	if dir == "" {
+		dir, _, _ = s.Flag("certs_dir")
+	}
+	var warns []string
+	if tlsOn {
+		cev, cproblems, cwarns := certFindings(env, []string{dir})
+		ev, problems, warns = append(ev, cev...), append(problems, cproblems...), cwarns
+	}
+	switch {
+	case !tlsOn:
+		return fail("Client-to-server TLS is not enforced: "+strings.Join(problems, "; "), ev...)
+	case len(problems) > 0:
+		return fail("Client-to-server TLS is on, but: "+strings.Join(problems, "; "), ev...)
+	case len(warns) > 0:
+		return warn("Client-to-server TLS is on, but: "+strings.Join(warns, "; "), ev...)
+	}
+	return pass("Client-to-server TLS is enabled, insecure connections are refused and the certificates are valid.", ev...)
 }
 
 // 7.4

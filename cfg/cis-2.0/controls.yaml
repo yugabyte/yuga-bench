@@ -37,7 +37,7 @@ groups:
         targets: [node]
         audit:
           builtin: systemd_enabled
-          description: Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target.
+          description: Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target. In a container there is no systemd; the result then points at the container runtime's restart policy.
         remediation: Create a systemd unit for each YugabyteDB server running on the node and enable it (systemctl enable <unit>, or systemctl --user enable for YugabyteDB Anywhere user units).
         references:
           - https://man7.org/linux/man-pages/man1/systemctl.1.html
@@ -49,7 +49,7 @@ groups:
         targets: [node]
         audit:
           builtin: cluster_health
-          description: Query the master web API (/api/v1/masters and /api/v1/health-check); all masters must be reachable with one leader and no tserver may be dead.
+          description: Query the master web API (/api/v1/masters and /api/v1/health-check); all masters must be reachable with one leader and no tserver may be dead. Under-replicated tablets give a warning.
         remediation: Investigate dead masters/tservers with yb-admin list_all_masters / list_all_tablet_servers and the troubleshooting guide.
         references:
           - https://docs.yugabyte.com/preview/troubleshoot/
@@ -71,7 +71,7 @@ groups:
         targets: [node]
         audit:
           builtin: supported_version
-          description: Read the running version (/api/v1/version-info) and compare its release series with the support timeline in releases.yaml. Preview, end-of-maintenance and end-of-life series fail.
+          description: Read the running version (/api/v1/version-info) and compare its release series with the support timeline in releases.yaml. Preview, end-of-maintenance and end-of-life series fail. A supported series that is behind the latest patch recorded in releases.yaml gives a warning.
         remediation: Upgrade to the latest maintenance release of a supported stable (LTS/STS) series, then promote AutoFlags and finalize the YSQL upgrade.
         references:
           - https://docs.yugabyte.com/preview/manage/upgrade-deployment/
@@ -94,7 +94,7 @@ groups:
         targets: [node]
         audit:
           builtin: time_sync
-          description: Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized.
+          description: Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized. A container uses its host's clock and cannot see the host's daemon, so there the result is a warning to check the host.
         remediation: Install and enable chrony (or an equivalent) on every node and point it at the same reliable time sources.
 
   - id: "2"
@@ -143,10 +143,9 @@ groups:
         type: automated
         level: 1
         targets: [tserver]
-        audit: {setting: log_file_mode}
-        tests:
-          test_items:
-            - compare: {op: in, value: "${policy.log_file_modes}"}
+        audit:
+          builtin: log_file_mode
+          description: SHOW log_file_mode must be one of policy key log_file_modes, and no log file the logging collector already wrote (log_filename prefix, in log_directory) may be more open than those modes; the setting only applies to new files.
         remediation: Set --ysql_pg_conf_csv="log_file_mode='0600'".
         default: "0600"
 
@@ -193,6 +192,7 @@ groups:
         type: manual
         level: 1
         targets: [tserver]
+        when: {setting: log_destination, compare: {op: has, value: syslog}, reason: "The server does not log to syslog, so this setting has no effect."}
         audit: {setting: syslog_facility}
         tests:
           test_items:
@@ -205,6 +205,7 @@ groups:
         type: manual
         level: 1
         targets: [tserver]
+        when: {setting: log_destination, compare: {op: has, value: syslog}, reason: "The server does not log to syslog, so this setting has no effect."}
         audit: {setting: syslog_sequence_numbers}
         tests:
           test_items:
@@ -217,6 +218,7 @@ groups:
         type: manual
         level: 1
         targets: [tserver]
+        when: {setting: log_destination, compare: {op: has, value: syslog}, reason: "The server does not log to syslog, so this setting has no effect."}
         audit: {setting: syslog_split_messages}
         tests:
           test_items:
@@ -229,6 +231,7 @@ groups:
         type: automated
         level: 1
         targets: [tserver]
+        when: {setting: log_destination, compare: {op: has, value: syslog}, reason: "The server does not log to syslog, so this setting has no effect."}
         audit: {setting: syslog_ident}
         tests:
           bin_op: and
@@ -426,10 +429,8 @@ groups:
         level: 2
         targets: [tserver]
         audit:
-          gflag: {server: tserver, name: ycql_enable_audit_log}
-        tests:
-          test_items:
-            - compare: {op: eq, value: "true"}
+          builtin: ycql_audit
+          description: ycql_enable_audit_log must be true on the yb-tserver. A ycql_audit_included_* or ycql_audit_excluded_* flag that narrows what is recorded (other than the excluded system keyspaces) gives a warning.
         remediation: Start yb-tserver with --ycql_enable_audit_log=true and tune the ycql_audit_* flags.
         default: "false"
         references:
@@ -455,7 +456,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: admin_privileges
-          description: List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS that are not in policy key ysql_admin_roles.
+          description: List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS, and roles that are members, directly or through another role, of a superuser role or of pg_execute_server_program, pg_read_server_files or pg_write_server_files, that are not in policy key ysql_admin_roles.
         remediation: ALTER ROLE <role> NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS for application roles; split owner (DDL) and user (DML) roles.
 
       - id: "4.3"
@@ -475,7 +476,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: dml_privileges
-          description: In every database, list INSERT/UPDATE/DELETE/TRUNCATE grants on user tables to roles other than the table owner and superusers, for review with the application owners.
+          description: In every database, list INSERT/UPDATE/DELETE/TRUNCATE grants on user tables to roles other than the table owner and superusers, for review with the application owners. Column-level grants and default privileges for future tables are included; any of these given to PUBLIC fails.
         remediation: REVOKE INSERT, UPDATE, DELETE ON <table> FROM <role> for every grant that is not required.
 
       - id: "4.5"
@@ -485,7 +486,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: rls
-          description: List tables with RLS enabled/forced and their policies, and non-superuser roles with BYPASSRLS. Tables named in policy key rls_required_tables must have RLS enabled.
+          description: List tables with RLS enabled/forced and their policies, and non-superuser roles with BYPASSRLS. Tables named in policy key rls_required_tables must have RLS enabled. A table with RLS enabled and no policy gives a warning.
         remediation: ALTER TABLE <t> ENABLE ROW LEVEL SECURITY; CREATE POLICY ...; ALTER ROLE <r> NOBYPASSRLS for unauthorized roles.
 
   - id: "5"
@@ -565,7 +566,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: ysql_default_password
-          description: Attempt a YSQL TCP login as yugabyte/yugabyte, and check pg_authid for an empty or default MD5 password for the yugabyte role. Disable the login probe with --no-probes.
+          description: Attempt a YSQL TCP login as yugabyte/yugabyte, and check pg_authid for an empty or default password for the yugabyte role and for any other login role whose password is its own name. Disable the login probe with --no-probes.
         remediation: ALTER ROLE yugabyte WITH PASSWORD '<strong password>'; store it in your secrets manager.
 
       - id: "5.8"
@@ -575,7 +576,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: hba_weak_methods
-          description: Read pg_hba_file_rules; any md5 or password rule, or trust on anything other than 'local ... yugabyte', fails.
+          description: Read pg_hba_file_rules; any md5 or password rule, ident on a TCP rule, or trust on anything other than 'local ... yugabyte', fails. A line the server could not parse gives a warning.
         remediation: Set --ysql_hba_conf_csv to use scram-sha-256/cert/ldap, e.g. "local all yugabyte trust,hostssl all all 0.0.0.0/0 scram-sha-256".
 
       - id: "5.9"
@@ -583,11 +584,10 @@ groups:
         type: automated
         level: 1
         targets: [tserver]
-        audit: {setting: password_encryption}
-        tests:
-          test_items:
-            - compare: {op: eq, value: scram-sha-256}
-        remediation: Set --ysql_pg_conf_csv="password_encryption=scram-sha-256" and reset existing MD5 passwords.
+        audit:
+          builtin: password_encryption
+          description: SHOW password_encryption must be scram-sha-256, and no role in pg_authid may still have an MD5 password hash (the setting only applies to passwords set afterwards). Reading pg_authid needs a superuser.
+        remediation: Set --ysql_pg_conf_csv="password_encryption=scram-sha-256", then reset the password of every role that still has an MD5 hash (ALTER ROLE <role> PASSWORD '...').
 
   - id: "6"
     text: Connection and Login
@@ -609,7 +609,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: hba_host
-          description: Review host/hostssl/hostnossl rules; trust, password and ident must not be used for TCP logins, md5 should be replaced by scram-sha-256, and superuser access should require hostssl.
+          description: Review host/hostssl/hostnossl rules; trust, password and ident must not be used for TCP logins, md5 should be replaced by scram-sha-256, and no rule may accept a login without TLS (a plain host rule does, unless an earlier 'hostnossl all all all reject' rule comes first).
         remediation: Use hostssl ... scram-sha-256 (or cert) rules and a hostnossl ... reject rule for privileged roles in --ysql_hba_conf_csv.
 
   - id: "7"
@@ -622,7 +622,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: runtime_parameters
-          description: Compare the security-relevant pg_settings listed in the benchmark against their required values.
+          description: Compare the security-relevant pg_settings listed in the benchmark against their required values. Settings that another control already judges (3.1.17-3.1.22, 3.2, 5.9, 7.3) are shown here and counted there, so one wrong setting is one failure.
         remediation: Set the failing parameters with --ysql_pg_conf_csv on every yb-tserver and restart.
 
       - id: "7.2"
@@ -632,7 +632,7 @@ groups:
         targets: [node]
         audit:
           builtin: tls_node_to_node
-          description: use_node_to_node_encryption=true and allow_insecure_connections=false on every local yb-master and yb-tserver.
+          description: use_node_to_node_encryption=true and allow_insecure_connections=false on every local yb-master and yb-tserver; ssl_protocols must not allow anything older than TLS 1.2; certificates in certs_dir must not be expired (warning within policy key tls_cert_expiry_warn_days) and private keys must not be readable by group or others.
         remediation: Provision node certificates and start masters and tservers with --use_node_to_node_encryption=true --allow_insecure_connections=false --certs_dir=<dir>.
         notes: >-
           The benchmark's audit step shows SHOW ssl, which reflects
@@ -648,7 +648,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: tls_client_to_server
-          description: SHOW ssl must be on, and the tserver must have use_client_to_server_encryption=true and allow_insecure_connections=false.
+          description: SHOW ssl must be on, and the tserver must have use_client_to_server_encryption=true and allow_insecure_connections=false; ssl_min_protocol_version must be TLSv1.2 or later; certificates in certs_for_client_dir (or certs_dir) must not be expired and private keys must not be readable by group or others. ssl_ciphers is shown for review.
         remediation: Start yb-tserver with --use_client_to_server_encryption=true --allow_insecure_connections=false --certs_for_client_dir=<dir>.
         references:
           - https://docs.yugabyte.com/preview/secure/tls-encryption/client-to-server/
@@ -673,7 +673,7 @@ groups:
         targets: [node]
         audit:
           builtin: backups
-          description: Run yb-admin list_snapshot_schedules and list_snapshots; at least one schedule must exist and at least one snapshot must be COMPLETE.
-        remediation: Create snapshot schedules (yb-admin create_snapshot_schedule) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.
+          description: Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, at least one snapshot must be COMPLETE, and each schedule's newest snapshot must be younger than twice its interval.
+        remediation: Create a snapshot schedule for every database and keyspace (yb-admin create_snapshot_schedule <interval> <retention> ysql.<db>) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.
         references:
           - https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/

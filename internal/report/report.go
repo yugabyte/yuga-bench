@@ -65,6 +65,12 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 	for _, c := range m.Connections {
 		fmt.Fprintf(w, "Connection: %s\n", c)
 	}
+	if p := m.Policy; p != nil {
+		fmt.Fprintf(w, "Policy: %s\n", PolicySummary(p))
+		for _, ov := range p.Overrides {
+			fmt.Fprintf(w, "  %s: %s (default: %s)\n", ov.Key, ov.Value, ov.Default)
+		}
+	}
 	for _, wmsg := range m.Warnings {
 		fmt.Fprintf(w, "%s %s\n", tag(bench.Warn, o.Color), wmsg)
 	}
@@ -87,9 +93,38 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 			}
 		}
 	}
+	group = ""
+	for _, res := range r.Extras {
+		if res.Group != group {
+			group = res.Group
+			fmt.Fprintf(w, "\n%s %s %s\n", tag(bench.Info, o.Color), res.Group, res.GroupText)
+		}
+		fmt.Fprintf(w, "%s %s %s%s\n", tag(res.State, o.Color), res.ID, res.Text, manualSuffix(res))
+		if (res.State != bench.Pass || o.Verbose) && res.Reason != "" {
+			fmt.Fprintf(w, "       %s\n", res.Reason)
+		}
+		if o.Verbose {
+			for _, e := range res.Evidence {
+				fmt.Fprintf(w, "         - %s\n", e)
+			}
+		}
+	}
+	if c := r.Comparison; c != nil {
+		b := c.Baseline
+		fmt.Fprintf(w, "\n== Changes since %s ==\n", b.StartedAt.UTC().Format("2006-01-02 15:04 MST"))
+		fmt.Fprintf(w, "Baseline: %s (PASS %d, FAIL %d, WARN %d, INFO %d, SKIP %d; automated compliance %.1f%%)\n",
+			b.File, b.Totals.Pass, b.Totals.Fail, b.Totals.Warn, b.Totals.Info, b.Totals.Skip, b.Totals.Score)
+		for _, wmsg := range c.Warnings {
+			fmt.Fprintf(w, "%s %s\n", tag(bench.Warn, o.Color), wmsg)
+		}
+		fmt.Fprintf(w, "%d regressed, %d improved, %d unchanged\n", c.Regressed, c.Improved, c.Unchanged)
+		for _, ch := range c.Changes {
+			fmt.Fprintf(w, "  %-9s %-7s %s %s\n", ch.Kind, ch.ID, Transition(ch), ch.Text)
+		}
+	}
 	if !o.NoRemediations {
 		var rem []bench.Result
-		for _, res := range r.Results {
+		for _, res := range append(append([]bench.Result{}, r.Results...), r.Extras...) {
 			if (res.State == bench.Fail || res.State == bench.Warn) && res.Remediation != "" {
 				rem = append(rem, res)
 			}
@@ -110,8 +145,67 @@ func Text(w io.Writer, r *bench.Report, o TextOptions) error {
 		fmt.Fprintf(w, "\n== Summary ==\n")
 		fmt.Fprintf(w, "%d checks PASS\n%d checks FAIL\n%d checks WARN\n%d checks INFO\n%d checks SKIP\n", t.Pass, t.Fail, t.Warn, t.Info, t.Skip)
 		fmt.Fprintf(w, "Automated (scored) compliance: %.1f%%\n", t.Score)
+		a, m := t.Automated, t.Manual
+		fmt.Fprintf(w, "  Automated controls: %d of %d PASS (%d FAIL, %d WARN)\n", a.Pass, a.Assessed(), a.Fail, a.Review())
+		fmt.Fprintf(w, "  Manual controls, not in the score: %d PASS, %d FAIL, %d to review\n", m.Pass, m.Fail, m.Review())
+		if d := t.Decided; d.Pass+d.Fail > 0 {
+			fmt.Fprintf(w, "Every control with a verdict, automated and manual: %d of %d PASS (%.1f%%)\n", d.Pass, d.Pass+d.Fail, d.Score)
+		}
+		if x := t.Extras; x != nil {
+			fmt.Fprintf(w, "Beyond CIS, in neither number: %d PASS, %d FAIL, %d to review\n", x.Pass, x.Fail, x.Review())
+		}
+		if len(t.Profiles) > 1 {
+			fmt.Fprintf(w, "\n== By CIS profile ==\n")
+			for _, p := range t.Profiles {
+				fmt.Fprintf(w, "%-20s %2d checks: %d PASS, %d FAIL, %d WARN, %d INFO, %d SKIP; automated compliance %.1f%%\n",
+					ProfileName(p.Level), p.Checks, p.Pass, p.Fail, p.Warn, p.Info, p.Skip, p.Score)
+			}
+		}
 	}
 	return nil
+}
+
+// Transition renders a change as "FAIL -> PASS".
+func Transition(c bench.Change) string {
+	switch c.Kind {
+	case bench.Added:
+		return "(new) -> " + string(c.Now)
+	case bench.Removed:
+		return string(c.Was) + " -> (not run)"
+	}
+	return string(c.Was) + " -> " + string(c.Now)
+}
+
+// PolicySummary describes the policy of a scan on one line.
+func PolicySummary(p *bench.PolicyInfo) string {
+	s := "default"
+	if p.Source != bench.DefaultPolicySource {
+		s = p.Source
+		if len(p.SHA256) >= 12 {
+			s += " (sha256 " + p.SHA256[:12] + ")"
+		}
+		switch n := len(p.Overrides); n {
+		case 0:
+			s += ", same values as the default"
+		case 1:
+			s += ", 1 override"
+		default:
+			s += fmt.Sprintf(", %d overrides", n)
+		}
+	}
+	if p.Definitions != "" {
+		s += "; benchmark definitions from " + p.Definitions
+	}
+	return s
+}
+
+// ProfileName is the label of a CIS profile. Profiles are cumulative, so
+// Level 2 is named with the Level 1 controls it includes.
+func ProfileName(level int) string {
+	if level <= 1 {
+		return "Level 1"
+	}
+	return fmt.Sprintf("Level %d (L1-L%d)", level, level)
 }
 
 func manualSuffix(r bench.Result) string {

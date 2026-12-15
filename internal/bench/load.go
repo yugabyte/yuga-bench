@@ -26,6 +26,8 @@ type BenchmarkEntry struct {
 	Title  string `yaml:"title"`
 	File   string `yaml:"file"`
 	Policy string `yaml:"policy"`
+	// Extras is an optional file of checks beyond the benchmark.
+	Extras string `yaml:"extras"`
 }
 
 // VersionRule maps a minimum YugabyteDB series to a benchmark.
@@ -48,12 +50,39 @@ type Release struct {
 	Released         string `yaml:"released"`
 	EndOfMaintenance string `yaml:"end_of_maintenance"`
 	EndOfLife        string `yaml:"end_of_life"`
+	// Latest is the newest patch release of the series, when known.
+	Latest string `yaml:"latest"`
+}
+
+// CompareVersions orders two dotted versions ("2025.2.9.1") numerically.
+// Missing components count as zero; a build suffix is ignored.
+func CompareVersions(a, b string) int {
+	pa, pb := versionRe.FindStringSubmatch(a), versionRe.FindStringSubmatch(b)
+	for i := 1; i <= 4; i++ {
+		var x, y int
+		if i < len(pa) {
+			x, _ = strconv.Atoi(pa[i])
+		}
+		if i < len(pb) {
+			y, _ = strconv.Atoi(pb[i])
+		}
+		if x != y {
+			if x < y {
+				return -1
+			}
+			return 1
+		}
+	}
+	return 0
 }
 
 // Bundle is everything needed to run one benchmark.
 type Bundle struct {
 	ID       string
 	Controls *Controls
+	// Extras holds checks beyond the benchmark, or nil. They are run and
+	// reported apart from Controls and never scored.
+	Extras   *Controls
 	Policy   Policy
 	Releases *Releases
 	Config   *Config
@@ -108,7 +137,27 @@ func Load(fsys fs.FS, cfg *Config, id string) (*Bundle, error) {
 	if err := readYAML(fsys, "releases.yaml", &rel); err != nil {
 		return nil, err
 	}
-	return &Bundle{ID: id, Controls: &ctl, Policy: pol, Releases: &rel, Config: cfg}, nil
+	b := &Bundle{ID: id, Controls: &ctl, Policy: pol, Releases: &rel, Config: cfg}
+	if entry.Extras != "" {
+		var ex Controls
+		if err := readYAML(fsys, entry.Extras, &ex); err != nil {
+			return nil, err
+		}
+		if err := ex.Validate(); err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Extras, err)
+		}
+		ids := map[string]bool{}
+		for _, c := range ctl.AllChecks() {
+			ids[c.ID] = true
+		}
+		for _, c := range ex.AllChecks() {
+			if ids[c.ID] {
+				return nil, fmt.Errorf("%s: check id %s is already used by %s", entry.Extras, c.ID, entry.File)
+			}
+		}
+		b.Extras = &ex
+	}
+	return b, nil
 }
 
 func readYAML(fsys fs.FS, name string, out any) error {
