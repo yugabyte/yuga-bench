@@ -52,12 +52,12 @@ func MoveCAKey(certsDir, caKeyDir string) (bool, error) {
 	if err := os.MkdirAll(caKeyDir, 0o700); err != nil {
 		return false, err
 	}
-	if err := os.Chmod(caKeyDir, 0o700); err != nil {
+	if err := os.Chmod(caKeyDir, 0o700); err != nil { //nolint:gosec // G302: a directory, closed to everyone but its owner
 		return false, err
 	}
 	// Written afresh, not renamed: the new file belongs to this user and
 	// not to whoever owned the certificate directory.
-	if err := os.WriteFile(filepath.Join(caKeyDir, "ca.key"), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(caKeyDir, "ca.key"), data, 0o600); err != nil { //nolint:gosec // G703: the operator's --ca-key-dir
 		return false, err
 	}
 	return true, os.Remove(old)
