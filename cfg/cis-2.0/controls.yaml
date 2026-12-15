@@ -143,10 +143,9 @@ groups:
         type: automated
         level: 1
         targets: [tserver]
-        audit: {setting: log_file_mode}
-        tests:
-          test_items:
-            - compare: {op: in, value: "${policy.log_file_modes}"}
+        audit:
+          builtin: log_file_mode
+          description: SHOW log_file_mode must be one of policy key log_file_modes, and no log file the logging collector already wrote (log_filename prefix, in log_directory) may be more open than those modes; the setting only applies to new files.
         remediation: Set --ysql_pg_conf_csv="log_file_mode='0600'".
         default: "0600"
 
@@ -426,10 +425,8 @@ groups:
         level: 2
         targets: [tserver]
         audit:
-          gflag: {server: tserver, name: ycql_enable_audit_log}
-        tests:
-          test_items:
-            - compare: {op: eq, value: "true"}
+          builtin: ycql_audit
+          description: ycql_enable_audit_log must be true on the yb-tserver. A ycql_audit_included_* or ycql_audit_excluded_* flag that narrows what is recorded (other than the excluded system keyspaces) gives a warning.
         remediation: Start yb-tserver with --ycql_enable_audit_log=true and tune the ycql_audit_* flags.
         default: "false"
         references:
@@ -455,7 +452,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: admin_privileges
-          description: List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS, and roles that are members of a superuser role or of pg_execute_server_program, pg_read_server_files or pg_write_server_files, that are not in policy key ysql_admin_roles.
+          description: List YSQL roles with SUPERUSER, CREATEROLE, CREATEDB, REPLICATION or BYPASSRLS, and roles that are members, directly or through another role, of a superuser role or of pg_execute_server_program, pg_read_server_files or pg_write_server_files, that are not in policy key ysql_admin_roles.
         remediation: ALTER ROLE <role> NOSUPERUSER NOCREATEROLE NOCREATEDB NOREPLICATION NOBYPASSRLS for application roles; split owner (DDL) and user (DML) roles.
 
       - id: "4.3"
@@ -475,7 +472,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: dml_privileges
-          description: In every database, list INSERT/UPDATE/DELETE/TRUNCATE grants on user tables to roles other than the table owner and superusers, for review with the application owners.
+          description: In every database, list INSERT/UPDATE/DELETE/TRUNCATE grants on user tables to roles other than the table owner and superusers, for review with the application owners. Column-level grants and default privileges for future tables are included; any of these given to PUBLIC fails.
         remediation: REVOKE INSERT, UPDATE, DELETE ON <table> FROM <role> for every grant that is not required.
 
       - id: "4.5"
@@ -485,7 +482,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: rls
-          description: List tables with RLS enabled/forced and their policies, and non-superuser roles with BYPASSRLS. Tables named in policy key rls_required_tables must have RLS enabled.
+          description: List tables with RLS enabled/forced and their policies, and non-superuser roles with BYPASSRLS. Tables named in policy key rls_required_tables must have RLS enabled. A table with RLS enabled and no policy gives a warning.
         remediation: ALTER TABLE <t> ENABLE ROW LEVEL SECURITY; CREATE POLICY ...; ALTER ROLE <r> NOBYPASSRLS for unauthorized roles.
 
   - id: "5"
@@ -575,7 +572,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: hba_weak_methods
-          description: Read pg_hba_file_rules; any md5 or password rule, or trust on anything other than 'local ... yugabyte', fails.
+          description: Read pg_hba_file_rules; any md5 or password rule, ident on a TCP rule, or trust on anything other than 'local ... yugabyte', fails. A line the server could not parse gives a warning.
         remediation: Set --ysql_hba_conf_csv to use scram-sha-256/cert/ldap, e.g. "local all yugabyte trust,hostssl all all 0.0.0.0/0 scram-sha-256".
 
       - id: "5.9"
@@ -672,7 +669,7 @@ groups:
         targets: [node]
         audit:
           builtin: backups
-          description: Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, and at least one snapshot must be COMPLETE.
+          description: Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, at least one snapshot must be COMPLETE, and each schedule's newest snapshot must be younger than twice its interval.
         remediation: Create a snapshot schedule for every database and keyspace (yb-admin create_snapshot_schedule <interval> <retention> ysql.<db>) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.
         references:
           - https://docs.yugabyte.com/preview/manage/backup-restore/snapshot-ysql/

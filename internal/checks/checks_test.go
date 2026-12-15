@@ -36,6 +36,8 @@ type fakeYSQL struct {
 	authPw   string
 	authMore []collect.Row // other pg_authid rows
 	members  []collect.Row // privileged role memberships
+	defACL   []collect.Row // default privileges, database "app"
+	colACL   []collect.Row // column grants, database "app"
 	hba      []collect.Row
 	pgcrypto bool
 	pgaudit  bool
@@ -86,6 +88,16 @@ func (f *fakeYSQL) Query(_ context.Context, db, sql string, args ...any) ([]coll
 	case strings.Contains(sql, "prosecdef"):
 		if db == "app" {
 			return f.secdef, nil
+		}
+		return nil, nil
+	case strings.Contains(sql, "pg_default_acl"):
+		if db == "app" {
+			return f.defACL, nil
+		}
+		return nil, nil
+	case strings.Contains(sql, "at.attacl"):
+		if db == "app" {
+			return f.colACL, nil
 		}
 		return nil, nil
 	case strings.Contains(sql, "aclexplode"):
@@ -173,11 +185,12 @@ type scenario struct {
 	deadNodes    string
 	sudoers      string
 	systemd      bool
-	underRep     string        // JSON list items for under_replicated_tablets
-	certExpires  time.Duration // certificate lifetime left at audit time; 0 = one year
-	keyMode      os.FileMode   // private key mode; 0 = 0600
-	dataMode     os.FileMode   // mode of the data directory; 0 = 0700
-	ybDataMode   os.FileMode   // mode of yb-data inside it; 0 = 0755
+	underRep     string                 // JSON list items for under_replicated_tablets
+	certExpires  time.Duration          // certificate lifetime left at audit time; 0 = one year
+	keyMode      os.FileMode            // private key mode; 0 = 0600
+	dataMode     os.FileMode            // mode of the data directory; 0 = 0700
+	ybDataMode   os.FileMode            // mode of yb-data inside it; 0 = 0755
+	logFiles     map[string]os.FileMode // files in /var/log/yb
 }
 
 func hardened() *scenario {
@@ -312,6 +325,12 @@ func (s *scenario) env(t *testing.T) *Env {
 		t.Fatal(err)
 	}
 
+	for name, m := range s.logFiles {
+		write("/var/log/yb/"+name, "log")
+		if err := os.Chmod(filepath.Join(root, "/var/log/yb", name), m); err != nil {
+			t.Fatal(err)
+		}
+	}
 	dataMode, ybDataMode := s.dataMode, s.ybDataMode
 	if dataMode == 0 {
 		dataMode = 0o700
@@ -773,4 +792,109 @@ func TestDataDirPermissions(t *testing.T) {
 	s = hardened()
 	s.tserverFlags["fs_data_dirs"] = "/mnt/missing"
 	wantState(t, "missing directory", extras(t, s)["X.3"], bench.Warn, "could not be read")
+}
+
+// ---- more checks that looked at a setting and not at the state ---------------
+
+func TestExistingLogFilesFail313(t *testing.T) {
+	s := hardened()
+	s.ysql.settings["log_directory"] = "/var/log/yb"
+	s.logFiles = map[string]os.FileMode{"postgresql-2026-11-29_000000.log": 0o600, "postgresql-2026-11-30_000000.log": 0o640}
+	wantState(t, "files within the allowed modes", state(t, s, "3.1.3"), bench.Pass, "")
+
+	s = hardened()
+	s.ysql.settings["log_directory"] = "/var/log/yb"
+	s.logFiles = map[string]os.FileMode{"postgresql-2026-11-29_000000.log": 0o644, "yb-tserver.log": 0o664}
+	r := state(t, s, "3.1.3")
+	wantState(t, "world-readable collector file", r, bench.Fail, "postgresql-2026-11-29_000000.log (0644)")
+	if strings.Contains(r.Reason, "yb-tserver.log") {
+		t.Errorf("3.1.3 reported a file the logging collector does not write: %s", r.Reason)
+	}
+
+	// A relative log_directory is under data_directory.
+	s = hardened()
+	s.ysql.settings["log_directory"], s.ysql.settings["data_directory"] = "yb", "/var/log"
+	s.logFiles = map[string]os.FileMode{"postgresql-a.log": 0o666}
+	wantState(t, "relative log_directory", state(t, s, "3.1.3"), bench.Fail, "(0666)")
+
+	s = hardened()
+	s.ysql.settings["log_file_mode"] = "0644"
+	wantState(t, "setting", state(t, s, "3.1.3"), bench.Fail, "log_file_mode = 0644")
+}
+
+func TestStaleSnapshotsFail81(t *testing.T) {
+	sched := func(newest string) string {
+		return `{"schedules":[{"id":"6eaaa4fb-397f-41e2-a8fe-a93e0c9f5256","options":{"filter":"ysql.app","interval":"1440 min","retention":"10080 min"},"snapshots":[{"id":"a","snapshot_time":"2026-11-20 00:20:38.000001"},{"id":"b","snapshot_time":"` + newest + `"}]}]}`
+	}
+	local := func(d time.Duration) string {
+		return auditTime.Add(d).In(time.Local).Format("2006-01-02 15:04:05.000000")
+	}
+
+	s := hardened()
+	s.runner["yb-admin list_snapshot_schedules"] = sched(local(-30 * time.Hour))
+	wantState(t, "one missed run", state(t, s, "8.1"), bench.Pass, "")
+
+	s = hardened()
+	s.runner["yb-admin list_snapshot_schedules"] = sched(local(-72 * time.Hour))
+	wantState(t, "snapshots stopped", state(t, s, "8.1"), bench.Fail, "ysql.app: newest snapshot is 72h0m0s old")
+
+	// The most recent snapshot is the newest by time, wherever it is listed.
+	s = hardened()
+	s.runner["yb-admin list_snapshots"] = "Snapshot UUID \tState \tCreation Time\n" +
+		"0d4b4935-2c95-4523-95ab-9ead1e95e794 \tFAILED \t2026-11-29 00:20:38.000001\n" +
+		"1d4b4935-2c95-4523-95ab-9ead1e95e794 \tCOMPLETE \t2026-11-28 00:20:38.000001\n"
+	wantState(t, "newest snapshot failed, listed first", state(t, s, "8.1"), bench.Fail, "most recent snapshot is FAILED")
+}
+
+func TestRLSWithoutPolicyWarns45(t *testing.T) {
+	s := hardened()
+	s.ysql.rls = []collect.Row{
+		{"tbl": "public.orders", "forced": "false", "policies": "2"},
+		{"tbl": "public.invoices", "forced": "false", "policies": "0"},
+	}
+	r := state(t, s, "4.5")
+	wantState(t, "4.5", r, bench.Warn, "app: public.invoices")
+	if strings.Contains(r.Reason, "public.orders") {
+		t.Errorf("4.5 reported a table that has policies: %s", r.Reason)
+	}
+}
+
+func TestDefaultAndColumnPrivileges44(t *testing.T) {
+	s := hardened()
+	s.ysql.defACL = []collect.Row{{"owner": "app_owner", "schema": "public", "grantee": "PUBLIC", "privs": "INSERT,UPDATE"}}
+	wantState(t, "default privileges to PUBLIC", state(t, s, "4.4"), bench.Fail, "1 grant(s) give DML to PUBLIC")
+
+	s = hardened()
+	s.ysql.colACL = []collect.Row{{"col": "public.customer.email", "grantee": "support", "privs": "UPDATE"}}
+	r := state(t, s, "4.4")
+	wantState(t, "column grant", r, bench.Warn, "1 non-owner DML grant(s)")
+	if !strings.Contains(strings.Join(r.Evidence, "\n"), "column public.customer.email -> support [UPDATE]") {
+		t.Errorf("4.4 evidence: %v", r.Evidence)
+	}
+}
+
+func TestIdentAndInvalidRules58(t *testing.T) {
+	rule := func(typ, method, errText string) collect.Row {
+		return collect.Row{"line": "3", "type": typ, "database": "all", "user_name": "all", "address": "all", "auth_method": method, "error": errText}
+	}
+	s := hardened()
+	s.ysql.hba = append(s.ysql.hba, rule("hostssl", "ident", ""))
+	wantState(t, "ident over TCP", state(t, s, "5.8"), bench.Fail, "hostssl all all all ident")
+
+	s = hardened()
+	s.ysql.hba = append(s.ysql.hba, rule("hostssl", "", "invalid authentication method \"scram\""))
+	wantState(t, "unparsable line", state(t, s, "5.8"), bench.Warn, "1 HBA line(s) are invalid")
+}
+
+func TestNarrowedYCQLAuditWarns33(t *testing.T) {
+	s := hardened()
+	s.tserverFlags["ycql_audit_excluded_keyspaces"] = "system,system_schema,system_virtual_schema,system_auth"
+	wantState(t, "default exclusions", state(t, s, "3.3"), bench.Pass, "")
+
+	s.tserverFlags["ycql_audit_excluded_categories"] = "DML,QUERY"
+	wantState(t, "categories excluded", state(t, s, "3.3"), bench.Warn, "ycql_audit_excluded_categories=DML,QUERY")
+
+	s = hardened()
+	s.tserverFlags["ycql_enable_audit_log"] = "false"
+	wantState(t, "off", state(t, s, "3.3"), bench.Fail, "expected true")
 }

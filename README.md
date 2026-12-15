@@ -237,6 +237,12 @@ report only says that they were changed.
 yuga-bench audits **one DB node**: a node running `yb-tserver`. It refuses to run on a node
 without one (a dedicated-master node, or a host with no YugabyteDB processes).
 
+It takes the yb-master and yb-tserver it finds in the process list. If it finds more than one
+of either (several nodes on one host, or a container that shares the host's process namespace
+while other YugabyteDB containers run), it audits the first of each and prints a warning,
+because that master and tserver need not belong to the same node. `yuga-hardening` refuses to
+run in that situation.
+
 A YugabyteDB universe is expected to have a **consistent configuration on every node**:
 the same gflags, YSQL settings, HBA rules, TLS setup and OS hardening, as YugabyteDB Anywhere
 or any templated deployment produces. One DB node's report therefore stands for the cluster:
@@ -278,7 +284,7 @@ namespace; with `--host-root` those checks fall back to file/process evidence.
 | 2.1 | L1 | manual | `process_umask` | Ensure the file permissions mask is correct |
 | 3.1.1 | L1 | automated | `ysql:log_destination` | Ensure the log destinations are set correctly |
 | 3.1.2 | L1 | automated | `ysql:log_filename` | Ensure the filename pattern for log files is set correctly |
-| 3.1.3 | L1 | automated | `ysql:log_file_mode` | Ensure the log file permissions are set correctly |
+| 3.1.3 | L1 | automated | `log_file_mode` | Ensure the log file permissions are set correctly |
 | 3.1.4 | L1 | automated | `ysql:log_truncate_on_rotation` | Ensure 'log_truncate_on_rotation' is enabled |
 | 3.1.5 | L1 | automated | `ysql:log_rotation_age` | Ensure the maximum log file lifetime is set correctly |
 | 3.1.6 | L1 | automated | `ysql:log_rotation_size` | Ensure the maximum log file size is set correctly |
@@ -300,7 +306,7 @@ namespace; with `--host-root` those checks fall back to file/process evidence.
 | 3.1.22 | L1 | automated | `ysql:log_statement` | Ensure 'log_statement' is set correctly |
 | 3.1.23 | L1 | automated | `ysql:log_timezone` | Ensure 'log_timezone' is set correctly |
 | 3.2 | L1 | automated | `pgaudit` | Ensure the YugabyteDB Audit Extension (pgAudit) is enabled |
-| 3.3 | L2 | manual | `gflag:tserver:ycql_enable_audit_log` | Ensure that auditing is enabled for YCQL |
+| 3.3 | L2 | manual | `ycql_audit` | Ensure that auditing is enabled for YCQL |
 | 4.1 | L1 | manual | `sudo_config` | Ensure sudo is configured correctly |
 | 4.2 | L1 | manual | `admin_privileges` | Ensure excessive administrative privileges are revoked |
 | 4.3 | L1 | automated | `security_definer` | Ensure excessive function privileges are revoked |
@@ -344,13 +350,26 @@ records it in the report's *Note* field.
   current as its `updated` date; keep it current.
 - **1.3** — under-replicated tablets give a WARN, not a FAIL: they are normal for a short time
   after a node restarts.
+- **3.1.3** — the setting only applies to new files, so log files the logging collector already
+  wrote (the `log_filename` prefix, in `log_directory`) are checked too; one that is more open
+  than the allowed modes fails. Other files in that directory, such as yb-tserver's own logs,
+  are not part of this control; X.3 covers access to the directory.
+- **3.3** — auditing that is on but narrowed by a `ycql_audit_included_*` or
+  `ycql_audit_excluded_*` flag gives a WARN. The default exclusion of the system keyspaces
+  does not.
 - **3.1.10** — the benchmark gives no single correct `syslog_ident`; the generic default
   `postgres` fails (policy keys `syslog_ident_disallowed`, `syslog_ident_regex`).
 - **4.3** — functions owned by extensions are excluded; approved functions go in
   `security_definer_allowlist`.
 - **4.2** — a role that is a member of a superuser role, or of `pg_execute_server_program`,
   `pg_read_server_files` or `pg_write_server_files`, is treated like a role with an
-  administrative attribute. Only direct membership is read.
+  administrative attribute, whether the membership is direct or through another role.
+- **4.4** — column-level grants and default privileges for future tables are read as well as
+  table grants; any of them given to `PUBLIC` fails.
+- **4.5** — a table with RLS enabled and no policy gives a WARN: every role except the owner
+  sees no rows, which usually means the policies were never created.
+- **5.8** — `ident` on a TCP rule fails, like `md5` and `password`. A line the server could not
+  parse gives a WARN.
 - **5.7** — besides the `yugabyte` default, any login role whose password is its own name fails.
   A login superuser with no password is listed as evidence only: password logins are refused
   for it, so it is safe as long as no `trust` or `peer` rule matches.
@@ -367,7 +386,9 @@ records it in the report's *Note* field.
   YugabyteDB Anywhere to external storage need a documented exception. Every database and YCQL
   keyspace must have its own schedule; one schedule does not cover the rest of the cluster.
   `postgres`, `system_platform` and the templates are exempt by default (policy key
-  `backup_exempt_namespaces`).
+  `backup_exempt_namespaces`). A schedule whose newest snapshot is older than twice its
+  interval fails: the schedule exists but snapshots have stopped. Snapshot times are read in
+  the node's time zone.
 
 ## Beyond the CIS benchmark (group X)
 

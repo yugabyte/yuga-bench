@@ -251,6 +251,9 @@ func runScan(ctx context.Context, stdout, stderr io.Writer, o *options) error {
 			return fmt.Errorf("%s: %w", o.policyFile, err)
 		}
 	}
+	if w := node.DuplicateWarning(); w != "" {
+		warnings = append(warnings, w)
+	}
 	for _, s := range []*collect.Server{node.Master, node.TServer} {
 		if s == nil {
 			continue

@@ -38,8 +38,11 @@ type Node struct {
 	Processes []Process
 	Master    *Server
 	TServer   *Server
-	Web       *http.Client
-	Runner    Runner
+	// Duplicates are the further yb-master / yb-tserver processes that
+	// were visible and not audited. See DuplicateWarning.
+	Duplicates []Process
+	Web        *http.Client
+	Runner     Runner
 	// HostCommands is true when host commands (timedatectl, chronyc,
 	// yb-admin) run in the same namespace as the database, i.e. yuga-bench
 	// is not reading a relocated --host-root.
@@ -47,6 +50,29 @@ type Node struct {
 	// Version is the YugabyteDB version reported by a local server.
 	Version       string
 	VersionSource string
+}
+
+// DuplicateWarning describes the server processes that were visible but not
+// audited, or returns "". With more than one node's processes in view the
+// master and the tserver that were picked need not belong together, so the
+// result can mix two nodes.
+func (n *Node) DuplicateWarning() string {
+	if len(n.Duplicates) == 0 {
+		return ""
+	}
+	var extra, used []string
+	for _, p := range n.Duplicates {
+		extra = append(extra, fmt.Sprintf("%s pid %d", p.Kind, p.PID))
+	}
+	for _, s := range []*Server{n.Master, n.TServer} {
+		if s != nil {
+			used = append(used, fmt.Sprintf("yb-%s pid %d", s.Kind, s.Process.PID))
+		}
+	}
+	return fmt.Sprintf("more than one YugabyteDB node is visible in the process list: using %s, ignoring %s. "+
+		"The master and tserver in use may belong to different nodes; run where only one node's processes are visible "+
+		"(for a container, without sharing the host's process namespace)",
+		strings.Join(used, " and "), strings.Join(extra, ", "))
 }
 
 // Roles lists the server roles found on this node.
@@ -106,7 +132,9 @@ func Discover(ctx context.Context, o DiscoverOptions) (*Node, error) {
 		}
 		if n.Server(kind) != nil {
 			// More than one instance of the same server on one node is
-			// unusual (test clusters); audit the first one.
+			// unusual (test clusters, or other containers sharing the
+			// process list); audit the first one and say so.
+			n.Duplicates = append(n.Duplicates, p)
 			continue
 		}
 		s := &Server{Kind: kind, Process: p}

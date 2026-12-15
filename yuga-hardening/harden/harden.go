@@ -86,6 +86,10 @@ func Prepare(ctx context.Context, node *collect.Node, opts Options, out io.Write
 	if node.TServer == nil {
 		return nil, errors.New("no yb-tserver on this node; run yuga-hardening on a DB node")
 	}
+	// Changing the wrong node is worse than changing none.
+	if w := node.DuplicateWarning(); w != "" {
+		return nil, errors.New(w + "; yuga-hardening changes one node and will not guess which")
+	}
 	e := &Env{Node: node, Opts: opts, Out: out, Runner: node.Runner, Settings: DefaultSettings()}
 	rpc, _, _ := node.TServer.Flag("rpc_bind_addresses")
 	e.Host, _ = collect.SplitHostPortDefault(rpc, "")

@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yugabyte/yuga-bench/internal/bench"
 	"github.com/yugabyte/yuga-bench/internal/collect"
@@ -22,6 +24,7 @@ func init() {
 	register("ycql_superusers", checkYCQLSuperusers)
 	register("ycql_roles", checkYCQLRoles)
 	register("ycql_bind_address", checkYCQLBind)
+	register("ycql_audit", checkYCQLAudit)
 }
 
 type mastersDoc struct {
@@ -220,7 +223,13 @@ func ybAdminCommand(env *Env) (bin string, args []string, why string) {
 	return bin, args, ""
 }
 
-var snapshotLine = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(\S+)`)
+var snapshotLine = regexp.MustCompile(`^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s+(\S+)\s*(.*)$`)
+
+// snapshotTime parses a time as yb-admin prints it, in the node's time zone.
+func snapshotTime(s string) (time.Time, bool) {
+	t, err := time.ParseInLocation("2006-01-02 15:04:05.999999", strings.TrimSpace(s), time.Local)
+	return t, err == nil
+}
 
 // 8.1
 func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
@@ -242,7 +251,9 @@ func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 				Retention string `json:"retention"`
 				Delete    string `json:"delete_time"`
 			} `json:"options"`
-			Snapshots []json.RawMessage `json:"snapshots"`
+			Snapshots []struct {
+				Time string `json:"snapshot_time"`
+			} `json:"snapshots"`
 		} `json:"schedules"`
 	}
 	if err := json.Unmarshal(jsonPart(out), &sched); err != nil {
@@ -250,12 +261,28 @@ func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	}
 	active := 0
 	covered := map[string]bool{}
+	var stale []string
 	for _, s := range sched.Schedules {
 		state := "active"
 		if s.Options.Delete != "" {
 			state = "deleting"
 		} else {
 			active++
+			// A schedule that exists but stopped producing snapshots is
+			// not a backup. Allow one missed run before calling it stale.
+			var newest time.Time
+			for _, sn := range s.Snapshots {
+				if t, ok := snapshotTime(sn.Time); ok && t.After(newest) {
+					newest = t
+				}
+			}
+			if mins, err := strconv.Atoi(strings.Fields(s.Options.Interval + " x")[0]); err == nil && mins > 0 && !newest.IsZero() {
+				interval := time.Duration(mins) * time.Minute
+				if age := env.Now.Sub(newest); age > 2*interval {
+					stale = append(stale, fmt.Sprintf("%s: newest snapshot is %s old, the schedule runs every %s",
+						s.Options.Filter, age.Round(time.Minute), interval))
+				}
+			}
 			for _, f := range strings.FieldsFunc(s.Options.Filter, func(r rune) bool { return r == ',' || r == ' ' }) {
 				covered[strings.ToLower(f)] = true
 			}
@@ -267,13 +294,18 @@ func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	if err != nil {
 		return warn(fmt.Sprintf("yb-admin list_snapshots failed: %v", err), ev...)
 	}
+	// "Most recent" goes by creation time where yb-admin prints one, and by
+	// position in the list otherwise.
 	complete, last := 0, ""
+	var lastTime time.Time
 	for _, l := range strings.Split(string(out), "\n") {
 		m := snapshotLine.FindStringSubmatch(strings.TrimSpace(l))
 		if m == nil {
 			continue
 		}
-		last = m[2]
+		if t, ok := snapshotTime(m[3]); !ok || !t.Before(lastTime) {
+			last, lastTime = m[2], t
+		}
 		if m[2] == "COMPLETE" {
 			complete++
 		}
@@ -320,6 +352,9 @@ func checkBackups(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 	}
 	if last == "FAILED" || last == "CREATING" {
 		problems = append(problems, "most recent snapshot is "+last)
+	}
+	if len(stale) > 0 {
+		problems = append(problems, "snapshots have stopped: "+strings.Join(stale, "; "))
 	}
 	if len(problems) > 0 {
 		return fail(strings.Join(problems, "; ")+". If backups are taken by YugabyteDB Anywhere or another tool, record an exception.", ev...)
@@ -500,6 +535,40 @@ func checkYCQLRoles(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 		ev = append(ev, "role_permissions not readable: "+err.Error())
 	}
 	return info(fmt.Sprintf("%d YCQL role(s); confirm each is needed and has only required permissions.", len(rows)), capList(ev, 80)...)
+}
+
+// 3.3
+func checkYCQLAudit(_ context.Context, env *Env, _ *bench.Check) Outcome {
+	s := env.Node.TServer
+	v, src, _ := s.Flag("ycql_enable_audit_log")
+	actual := v
+	if actual == "" {
+		actual = "<not set>"
+	}
+	o := Outcome{Actual: actual, Expected: "true", Source: "gflag:tserver:ycql_enable_audit_log",
+		Evidence: []string{fmt.Sprintf("yb-tserver --ycql_enable_audit_log=%s (%s)", actual, src)}}
+	if !isTrue(v) {
+		o.State, o.Reason = bench.Fail, fmt.Sprintf("ycql_enable_audit_log = %s, expected true", actual)
+		return o
+	}
+	// Auditing can be on and still record almost nothing.
+	var narrowed []string
+	for _, f := range []string{"ycql_audit_excluded_categories", "ycql_audit_included_categories",
+		"ycql_audit_excluded_users", "ycql_audit_included_users", "ycql_audit_included_keyspaces"} {
+		if fv, _, _ := s.Flag(f); strings.TrimSpace(fv) != "" {
+			narrowed = append(narrowed, f+"="+fv)
+		}
+	}
+	if fv, _, _ := s.Flag("ycql_audit_excluded_keyspaces"); fv != "" {
+		o.Evidence = append(o.Evidence, "ycql_audit_excluded_keyspaces="+fv)
+	}
+	if len(narrowed) > 0 {
+		o.Evidence = append(o.Evidence, narrowed...)
+		o.State, o.Reason = bench.Warn, "YCQL auditing is on but narrowed by "+strings.Join(narrowed, ", ")+"; confirm nothing that must be audited is left out."
+		return o
+	}
+	o.State, o.Reason = bench.Pass, "YCQL auditing is on for every statement category and user."
+	return o
 }
 
 // 5.5

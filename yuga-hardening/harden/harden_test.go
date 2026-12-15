@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/x509"
 	"encoding/pem"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -256,5 +257,17 @@ func TestCloseToOthers(t *testing.T) {
 	}
 	if changed, err := closeToOthers(filepath.Join(dir, "missing")); err != nil || changed {
 		t.Errorf("missing directory: changed=%t err=%v, want it left alone", changed, err)
+	}
+}
+
+// With another node's processes in view, hardening must not pick one.
+func TestPrepareRefusesSeveralNodes(t *testing.T) {
+	node := &collect.Node{
+		TServer:    &collect.Server{Kind: "tserver", Process: collect.Process{PID: 84, Kind: "yb-tserver"}},
+		Duplicates: []collect.Process{{PID: 683, Kind: "yb-tserver"}},
+	}
+	_, err := Prepare(context.Background(), node, Options{}, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "will not guess") || !strings.Contains(err.Error(), "pid 683") {
+		t.Fatalf("Prepare with two tservers visible: err = %v, want a refusal naming pid 683", err)
 	}
 }
