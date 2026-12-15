@@ -223,7 +223,7 @@ func TestExtrasLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if b.Extras == nil || len(b.Extras.AllChecks()) != 3 {
+	if b.Extras == nil || len(b.Extras.AllChecks()) != 7 {
 		t.Fatalf("extras = %+v", b.Extras)
 	}
 	if n := len(b.Controls.AllChecks()); n != 54 {

@@ -883,37 +883,46 @@ type paramRule struct {
 	name string
 	desc string
 	ok   func(v string, p bench.Policy) bool
+	// coveredBy names the control that already judges this setting. 7.1
+	// shows such a setting and leaves the verdict to that control, so one
+	// wrong setting is one failure and not two.
+	coveredBy string
+}
+
+func covered(by string, r paramRule) paramRule {
+	r.coveredBy = by
+	return r
 }
 
 func eqRule(name, want string) paramRule {
-	return paramRule{name, want, func(v string, _ bench.Policy) bool { return strings.EqualFold(strings.TrimSpace(v), want) }}
+	return paramRule{name: name, desc: want, ok: func(v string, _ bench.Policy) bool { return strings.EqualFold(strings.TrimSpace(v), want) }}
 }
 
 var runtimeRules = []paramRule{
 	eqRule("ignore_system_indexes", "off"),
 	eqRule("jit_debugging_support", "off"),
 	eqRule("jit_profiling_support", "off"),
-	eqRule("log_connections", "on"),
-	eqRule("log_disconnections", "on"),
+	covered("3.1.17", eqRule("log_connections", "on")),
+	covered("3.1.18", eqRule("log_disconnections", "on")),
 	eqRule("allow_system_table_mods", "off"),
 	eqRule("logging_collector", "on"),
-	{"shared_preload_libraries", "includes pgaudit", func(v string, _ bench.Policy) bool {
+	covered("3.2", paramRule{name: "shared_preload_libraries", desc: "includes pgaudit", ok: func(v string, _ bench.Policy) bool {
 		return contains(splitCSV(v), "pgaudit")
-	}},
-	eqRule("password_encryption", "scram-sha-256"),
-	eqRule("ssl", "on"),
-	eqRule("log_hostname", "off"),
-	{"log_line_prefix", "includes required escapes", func(v string, p bench.Policy) bool {
+	}}),
+	covered("5.9", eqRule("password_encryption", "scram-sha-256")),
+	covered("7.3", eqRule("ssl", "on")),
+	covered("3.1.20", eqRule("log_hostname", "off")),
+	covered("3.1.21", paramRule{name: "log_line_prefix", desc: "includes required escapes", ok: func(v string, p bench.Policy) bool {
 		return len(missingEscapes(v, p.Strings("log_line_prefix_escapes"))) == 0
-	}},
-	{"log_statement", "ddl, mod or all", func(v string, _ bench.Policy) bool {
+	}}),
+	covered("3.1.22", paramRule{name: "log_statement", desc: "ddl, mod or all", ok: func(v string, _ bench.Policy) bool {
 		return contains([]string{"ddl", "mod", "all"}, strings.ToLower(v))
-	}},
-	{"log_error_verbosity", "default or verbose", func(v string, _ bench.Policy) bool {
+	}}),
+	covered("3.1.19", paramRule{name: "log_error_verbosity", desc: "default or verbose", ok: func(v string, _ bench.Policy) bool {
 		return contains([]string{"default", "verbose"}, strings.ToLower(v))
-	}},
-	{"session_preload_libraries", "empty", func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
-	{"local_preload_libraries", "empty", func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
+	}}),
+	{name: "session_preload_libraries", desc: "empty", ok: func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
+	{name: "local_preload_libraries", desc: "empty", ok: func(v string, _ bench.Policy) bool { return strings.Trim(strings.TrimSpace(v), `'"`) == "" }},
 }
 
 // 7.1
@@ -934,6 +943,7 @@ func checkRuntimeParameters(ctx context.Context, env *Env, _ *bench.Check) Outco
 		got[r["name"]] = r
 	}
 	var ev, bad []string
+	elsewhere := 0
 	for _, rule := range runtimeRules {
 		r, ok := got[rule.name]
 		if !ok {
@@ -941,7 +951,14 @@ func checkRuntimeParameters(ctx context.Context, env *Env, _ *bench.Check) Outco
 			continue
 		}
 		status := "ok"
-		if !rule.ok(r["setting"], env.Policy) {
+		switch match := rule.ok(r["setting"], env.Policy); {
+		case match && rule.coveredBy != "":
+			status = "ok (judged by " + rule.coveredBy + ")"
+		case match:
+		case rule.coveredBy != "":
+			status = "MISMATCH, counted under " + rule.coveredBy
+			elsewhere++
+		default:
 			status = "MISMATCH"
 			bad = append(bad, fmt.Sprintf("%s=%q (required: %s)", rule.name, r["setting"], rule.desc))
 		}
@@ -954,6 +971,9 @@ func checkRuntimeParameters(ctx context.Context, env *Env, _ *bench.Check) Outco
 	}
 	if len(bad) > 0 {
 		return fail(fmt.Sprintf("%d parameter(s) do not match: %s", len(bad), strings.Join(bad, "; ")), ev...)
+	}
+	if elsewhere > 0 {
+		return pass(fmt.Sprintf("The parameters only this control judges match. %d other mismatch(es) are counted under their own controls; see the evidence.", elsewhere), ev...)
 	}
 	return pass("All security-relevant runtime parameters match the required values.", ev...)
 }

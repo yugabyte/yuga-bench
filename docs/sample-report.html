@@ -76,25 +76,25 @@ a{color:inherit;text-decoration:none}
 
 
 <div class="tiles">
-<div class="tile"><small>Automated compliance</small><b>40.0%</b><small>12 of 30 automated controls</small></div>
-<div class="tile"><small>Pass</small><b style="color:var(--pass)">15</b></div>
-<div class="tile"><small>Fail</small><b style="color:var(--fail)">28</b></div>
+<div class="tile"><small>Automated compliance</small><b>41.4%</b><small>12 of 29 automated controls</small></div>
+<div class="tile"><small>Pass</small><b style="color:var(--pass)">13</b></div>
+<div class="tile"><small>Fail</small><b style="color:var(--fail)">26</b></div>
 <div class="tile"><small>Warn</small><b style="color:var(--warn)">5</b></div>
 <div class="tile"><small>Info</small><b style="color:var(--info)">6</b></div>
-<div class="tile"><small>Skip</small><b style="color:var(--skip)">0</b></div>
+<div class="tile"><small>Skip</small><b style="color:var(--skip)">4</b></div>
 </div>
 <div class="manual bad">
 <b>Manual controls are not in the score.</b>
-3 pass, <span style="color:var(--fail);font-weight:600">10 fail</span>, 11 to review.
-<div>Failing: <span class="tag" title="Ensure a separate user and group exist for YugabyteDB">1.4</span> <span class="tag" title="Ensure the file permissions mask is correct">2.1</span> <span class="tag" title="Ensure that auditing is enabled for YCQL">3.3</span> <span class="tag" title="Ensure excessive DML privileges are revoked">4.4</span> <span class="tag" title="Ensure that the default password changed for the cassandra role">5.2</span> <span class="tag" title="Ensure the cassandra and superuser roles are separate">5.3</span> <span class="tag" title="Ensure the default password is changed for the yugabyte superuser">5.7</span> <span class="tag" title="Ensure HBA configuration prohibits weak authentication methods">5.8</span> <span class="tag" title="Ensure login via &#34;host&#34; TCP/IP Socket is configured correctly">6.2</span> <span class="tag" title="Ensure security-relevant runtime GFlags are configured correctly">7.1</span> </div>
+1 pass, <span style="color:var(--fail);font-weight:600">9 fail</span>, 11 to review.
+<div>Failing: <span class="tag" title="Ensure a separate user and group exist for YugabyteDB">1.4</span> <span class="tag" title="Ensure the file permissions mask is correct">2.1</span> <span class="tag" title="Ensure that auditing is enabled for YCQL">3.3</span> <span class="tag" title="Ensure excessive DML privileges are revoked">4.4</span> <span class="tag" title="Ensure that the default password changed for the cassandra role">5.2</span> <span class="tag" title="Ensure the cassandra and superuser roles are separate">5.3</span> <span class="tag" title="Ensure the default password is changed for the yugabyte superuser">5.7</span> <span class="tag" title="Ensure HBA configuration prohibits weak authentication methods">5.8</span> <span class="tag" title="Ensure login via &#34;host&#34; TCP/IP Socket is configured correctly">6.2</span> </div>
 </div>
 <div class="note bad">
-<b>Every control with a verdict, automated and manual: 34.9%.</b>
-15 of 43 pass. This is not the CIS score; it also counts the manual controls yuga-bench could decide.
+<b>Every control with a verdict, automated and manual: 33.3%.</b>
+13 of 39 pass. This is not the CIS score; it also counts the manual controls yuga-bench could decide.
 </div>
-<div class="note">
+<div class="note bad">
 <b>Beyond the CIS benchmark, in neither number.</b>
-0 pass, <span>0 fail</span>, 3 to review. See group X at the end.
+1 pass, <span style="color:var(--fail);font-weight:600">1 fail</span>, 4 to review. See group X at the end.
 </div>
 
 
@@ -102,8 +102,8 @@ a{color:inherit;text-decoration:none}
 <caption>By CIS profile</caption>
 <thead><tr><th scope="col">Profile</th><th scope="col">Checks</th><th scope="col">Pass</th><th scope="col">Fail</th><th scope="col">Warn</th><th scope="col">Info</th><th scope="col">Skip</th><th scope="col">Automated compliance</th></tr></thead>
 <tbody>
-<tr><th scope="row">Level 1</th><td>44</td><td style="color:var(--pass)">15</td><td style="color:var(--fail)">21</td><td style="color:var(--warn)">3</td><td style="color:var(--info)">5</td><td style="color:var(--skip)">0</td><td>44.4%</td></tr>
-<tr><th scope="row">Level 2 (L1-L2)</th><td>54</td><td style="color:var(--pass)">15</td><td style="color:var(--fail)">28</td><td style="color:var(--warn)">5</td><td style="color:var(--info)">6</td><td style="color:var(--skip)">0</td><td>40.0%</td></tr>
+<tr><th scope="row">Level 1</th><td>44</td><td style="color:var(--pass)">13</td><td style="color:var(--fail)">19</td><td style="color:var(--warn)">3</td><td style="color:var(--info)">5</td><td style="color:var(--skip)">4</td><td>46.2%</td></tr>
+<tr><th scope="row">Level 2 (L1-L2)</th><td>54</td><td style="color:var(--pass)">13</td><td style="color:var(--fail)">26</td><td style="color:var(--warn)">5</td><td style="color:var(--info)">6</td><td style="color:var(--skip)">4</td><td>41.4%</td></tr>
 </tbody>
 </table></div>
 
@@ -133,7 +133,7 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>Verify the installed package was downloaded from software.yugabyte.com and its checksum matched the published .sha file.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport1787491746/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport1787491746/001/opt/yb/bin/yb-tserver</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>version 2.20.1.0 (from test)</li><li>yb-master binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport215252334/001/opt/yb/bin/yb-master</li><li>yb-tserver binary: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport215252334/001/opt/yb/bin/yb-tserver</li></ul></dd>
 <dt>Audit</dt><dd>Record the installed release and install path; confirm the tarball checksum matches the one published on software.yugabyte.com / downloads.yugabyte.com.</dd>
 <dt>Remediation</dt><dd>Install YugabyteDB only from software.yugabyte.com (or an internal mirror populated from it) and verify the published checksum before installing.</dd>
 
@@ -150,7 +150,7 @@ a{color:inherit;text-decoration:none}
 
 
 
-<dt>Audit</dt><dd>Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target.</dd>
+<dt>Audit</dt><dd>Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target. In a container there is no systemd; the result then points at the container runtime&#39;s restart policy.</dd>
 <dt>Remediation</dt><dd>Create a systemd unit for each YugabyteDB server running on the node and enable it (systemctl enable &lt;unit&gt;, or systemctl --user enable for YugabyteDB Anywhere user units).</dd>
 
 <dt>References</dt><dd><div><a href="https://man7.org/linux/man-pages/man1/systemctl.1.html">https://man7.org/linux/man-pages/man1/systemctl.1.html</a></div></dd>
@@ -230,7 +230,7 @@ a{color:inherit;text-decoration:none}
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>running: chronyd</li></ul></dd>
-<dt>Audit</dt><dd>Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized.</dd>
+<dt>Audit</dt><dd>Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized. A container uses its host&#39;s clock and cannot see the host&#39;s daemon, so there the result is a warning to check the host.</dd>
 <dt>Remediation</dt><dd>Install and enable chrony (or an equivalent) on every node and point it at the same reliable time sources.</dd>
 
 
@@ -253,7 +253,7 @@ a{color:inherit;text-decoration:none}
 </dl></div>
 </details>
 
-<h2 data-group="3">3 Logging Monitoring and Auditing<small>15 pass · 10 fail</small></h2>
+<h2 data-group="3">3 Logging Monitoring and Auditing<small>12 pass · 9 fail · 4 skip</small></h2>
 <details class="row" data-state="pass" data-group="3">
 <summary><span class="state pass">PASS</span><span class="id">3.1.1</span><span>Ensure the log destinations are set correctly</span>
 <span class="tag">L1</span></summary>
@@ -350,13 +350,13 @@ a{color:inherit;text-decoration:none}
 </details>
 
 
-<details class="row" data-state="pass" data-group="3">
-<summary><span class="state pass">PASS</span><span class="id">3.1.7</span><span>Ensure the correct syslog facility is selected</span>
+<details class="row" data-state="skip" data-group="3">
+<summary><span class="state skip">SKIP</span><span class="id">3.1.7</span><span>Ensure the correct syslog facility is selected</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:syslog_facility = local0</dd>
-<dt>Expected</dt><dd><code>in [local0, local1, local2, local3, local4, local5, local6, local7]</code></dd>
-<dt>Actual</dt><dd><code>local0</code></dd>
+<dt>Result</dt><dd>not applicable: log_destination = stderr. The server does not log to syslog, so this setting has no effect.</dd>
+
+<dt>Actual</dt><dd><code>stderr</code></dd>
 
 <dt>Audit</dt><dd>YSQL: SHOW syslog_facility;</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;syslog_facility=&#39;local1&#39;&#34; to the facility your syslog routing expects.</dd>
@@ -366,13 +366,13 @@ a{color:inherit;text-decoration:none}
 </details>
 
 
-<details class="row" data-state="pass" data-group="3">
-<summary><span class="state pass">PASS</span><span class="id">3.1.8</span><span>Ensure syslog messages are not suppressed</span>
+<details class="row" data-state="skip" data-group="3">
+<summary><span class="state skip">SKIP</span><span class="id">3.1.8</span><span>Ensure syslog messages are not suppressed</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:syslog_sequence_numbers = on</dd>
-<dt>Expected</dt><dd><code>eq &#34;on&#34;</code></dd>
-<dt>Actual</dt><dd><code>on</code></dd>
+<dt>Result</dt><dd>not applicable: log_destination = stderr. The server does not log to syslog, so this setting has no effect.</dd>
+
+<dt>Actual</dt><dd><code>stderr</code></dd>
 
 <dt>Audit</dt><dd>YSQL: SHOW syslog_sequence_numbers;</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;syslog_sequence_numbers=&#39;on&#39;&#34;.</dd>
@@ -382,13 +382,13 @@ a{color:inherit;text-decoration:none}
 </details>
 
 
-<details class="row" data-state="pass" data-group="3">
-<summary><span class="state pass">PASS</span><span class="id">3.1.9</span><span>Ensure syslog messages are not lost due to size</span>
+<details class="row" data-state="skip" data-group="3">
+<summary><span class="state skip">SKIP</span><span class="id">3.1.9</span><span>Ensure syslog messages are not lost due to size</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:syslog_split_messages = on</dd>
-<dt>Expected</dt><dd><code>eq &#34;on&#34;</code></dd>
-<dt>Actual</dt><dd><code>on</code></dd>
+<dt>Result</dt><dd>not applicable: log_destination = stderr. The server does not log to syslog, so this setting has no effect.</dd>
+
+<dt>Actual</dt><dd><code>stderr</code></dd>
 
 <dt>Audit</dt><dd>YSQL: SHOW syslog_split_messages;</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;syslog_split_messages=&#39;on&#39;&#34;.</dd>
@@ -398,13 +398,13 @@ a{color:inherit;text-decoration:none}
 </details>
 
 
-<details class="row" data-state="fail" data-group="3">
-<summary><span class="state fail">FAIL</span><span class="id">3.1.10</span><span>Ensure the program name for YugabyteDB syslog messages is correct</span>
+<details class="row" data-state="skip" data-group="3">
+<summary><span class="state skip">SKIP</span><span class="id">3.1.10</span><span>Ensure the program name for YugabyteDB syslog messages is correct</span>
 <span class="tag">L1</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>ysql:syslog_ident = postgres, expected notin &#34;postgres&#34; AND regex &#34;^[A-Za-z0-9_.-]&#43;$&#34;</dd>
-<dt>Expected</dt><dd><code>notin &#34;postgres&#34; AND regex &#34;^[A-Za-z0-9_.-]&#43;$&#34;</code></dd>
-<dt>Actual</dt><dd><code>postgres</code></dd>
+<dt>Result</dt><dd>not applicable: log_destination = stderr. The server does not log to syslog, so this setting has no effect.</dd>
+
+<dt>Actual</dt><dd><code>stderr</code></dd>
 
 <dt>Audit</dt><dd>YSQL: SHOW syslog_ident;</dd>
 <dt>Remediation</dt><dd>Set --ysql_pg_conf_csv=&#34;syslog_ident=&#39;yugabyte&#39;&#34; so YugabyteDB messages are distinguishable in syslog.</dd>
@@ -909,16 +909,16 @@ a{color:inherit;text-decoration:none}
 </dl></div>
 </details>
 
-<h2 data-group="7">7 YugabyteDB Settings<small>3 fail · 1 info</small></h2>
-<details class="row" data-state="fail" data-group="7">
-<summary><span class="state fail">FAIL</span><span class="id">7.1</span><span>Ensure security-relevant runtime GFlags are configured correctly</span>
+<h2 data-group="7">7 YugabyteDB Settings<small>1 pass · 2 fail · 1 info</small></h2>
+<details class="row" data-state="pass" data-group="7">
+<summary><span class="state pass">PASS</span><span class="id">7.1</span><span>Ensure security-relevant runtime GFlags are configured correctly</span>
 <span class="tag">L1</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>7 parameter(s) do not match: log_connections=&#34;off&#34; (required: on); log_disconnections=&#34;off&#34; (required: on); shared_preload_libraries=&#34;pg_stat_statements,yb_pg_metrics&#34; (required: includes pgaudit); password_encryption=&#34;md5&#34; (required: scram-sha-256); ssl=&#34;off&#34; (required: on); log_line_prefix=&#34;%m [%p] &#34; (required: includes required escapes); log_statement=&#34;none&#34; (required: ddl, mod or all)</dd>
+<dt>Result</dt><dd>The parameters only this control judges match. 7 other mismatch(es) are counted under their own controls; see the evidence.</dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>ignore_system_indexes [sighup] = &#34;off&#34;, required off: ok</li><li>jit_debugging_support [sighup] = &#34;off&#34;, required off: ok</li><li>jit_profiling_support [sighup] = &#34;off&#34;, required off: ok</li><li>log_connections [sighup] = &#34;off&#34;, required on: MISMATCH</li><li>log_disconnections [sighup] = &#34;off&#34;, required on: MISMATCH</li><li>allow_system_table_mods [sighup] = &#34;off&#34;, required off: ok</li><li>logging_collector [sighup] = &#34;on&#34;, required on: ok</li><li>shared_preload_libraries [sighup] = &#34;pg_stat_statements,yb_pg_metrics&#34;, required includes pgaudit: MISMATCH</li><li>password_encryption [sighup] = &#34;md5&#34;, required scram-sha-256: MISMATCH</li><li>ssl [sighup] = &#34;off&#34;, required on: MISMATCH</li><li>log_hostname [sighup] = &#34;off&#34;, required off: ok</li><li>log_line_prefix [sighup] = &#34;%m [%p] &#34;, required includes required escapes: MISMATCH</li><li>log_statement [sighup] = &#34;none&#34;, required ddl, mod or all: MISMATCH</li><li>log_error_verbosity [sighup] = &#34;default&#34;, required default or verbose: ok</li><li>session_preload_libraries [sighup] = &#34;&#34;, required empty: ok</li><li>local_preload_libraries [sighup] = &#34;&#34;, required empty: ok</li></ul></dd>
-<dt>Audit</dt><dd>Compare the security-relevant pg_settings listed in the benchmark against their required values.</dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>ignore_system_indexes [sighup] = &#34;off&#34;, required off: ok</li><li>jit_debugging_support [sighup] = &#34;off&#34;, required off: ok</li><li>jit_profiling_support [sighup] = &#34;off&#34;, required off: ok</li><li>log_connections [sighup] = &#34;off&#34;, required on: MISMATCH, counted under 3.1.17</li><li>log_disconnections [sighup] = &#34;off&#34;, required on: MISMATCH, counted under 3.1.18</li><li>allow_system_table_mods [sighup] = &#34;off&#34;, required off: ok</li><li>logging_collector [sighup] = &#34;on&#34;, required on: ok</li><li>shared_preload_libraries [sighup] = &#34;pg_stat_statements,yb_pg_metrics&#34;, required includes pgaudit: MISMATCH, counted under 3.2</li><li>password_encryption [sighup] = &#34;md5&#34;, required scram-sha-256: MISMATCH, counted under 5.9</li><li>ssl [sighup] = &#34;off&#34;, required on: MISMATCH, counted under 7.3</li><li>log_hostname [sighup] = &#34;off&#34;, required off: ok (judged by 3.1.20)</li><li>log_line_prefix [sighup] = &#34;%m [%p] &#34;, required includes required escapes: MISMATCH, counted under 3.1.21</li><li>log_statement [sighup] = &#34;none&#34;, required ddl, mod or all: MISMATCH, counted under 3.1.22</li><li>log_error_verbosity [sighup] = &#34;default&#34;, required default or verbose: ok (judged by 3.1.19)</li><li>session_preload_libraries [sighup] = &#34;&#34;, required empty: ok</li><li>local_preload_libraries [sighup] = &#34;&#34;, required empty: ok</li></ul></dd>
+<dt>Audit</dt><dd>Compare the security-relevant pg_settings listed in the benchmark against their required values. Settings that another control already judges (3.1.17-3.1.22, 3.2, 5.9, 7.3) are shown here and counted there, so one wrong setting is one failure.</dd>
 <dt>Remediation</dt><dd>Set the failing parameters with --ysql_pg_conf_csv on every yb-tserver and restart.</dd>
 
 
@@ -981,7 +981,7 @@ a{color:inherit;text-decoration:none}
 <dt>Result</dt><dd>yb-admin list_snapshot_schedules failed: command not found: yb-admin list_snapshot_schedules: </dd>
 
 
-<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport1787491746/001/opt/yb/bin/yb-admin</li></ul></dd>
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-admin: /var/folders/3f/ppb2fm4141z2m59x2czhc01m0000gn/T/TestWriteSampleReport215252334/001/opt/yb/bin/yb-admin</li></ul></dd>
 <dt>Audit</dt><dd>Run yb-admin list_snapshot_schedules, list_snapshots and list_namespaces; every database and keyspace not in policy key backup_exempt_namespaces must have an active schedule, at least one snapshot must be COMPLETE, and each schedule&#39;s newest snapshot must be younger than twice its interval.</dd>
 <dt>Remediation</dt><dd>Create a snapshot schedule for every database and keyspace (yb-admin create_snapshot_schedule &lt;interval&gt; &lt;retention&gt; ysql.&lt;db&gt;) or configure scheduled backups in YugabyteDB Anywhere, and test restores regularly.</dd>
 
@@ -989,7 +989,7 @@ a{color:inherit;text-decoration:none}
 </dl></div>
 </details>
 
-<h2 data-group="X">X Beyond the CIS benchmark (not in the CIS score)<small>3 warn</small></h2>
+<h2 data-group="X">X Beyond the CIS benchmark (not in the CIS score)<small>1 pass · 1 fail · 4 warn · 1 skip</small></h2>
 <details class="row" data-state="warn" data-group="X">
 <summary><span class="state warn">WARN</span><span class="id">X.1</span><span>Ensure the server web UIs are not open to the network</span>
 <span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
@@ -1032,6 +1032,70 @@ a{color:inherit;text-decoration:none}
 
 <dt>Audit</dt><dd>For every directory in fs_data_dirs and fs_wal_dirs, the directory itself, or yb-data and pg_data inside it, must give no access to &#34;others&#34; and must belong to the account that runs the servers. CIS 2.1 only checks the umask, which does not change files that already exist.</dd>
 <dt>Remediation</dt><dd>chmod o-rwx &lt;data dir&gt; for every directory in fs_data_dirs and fs_wal_dirs, and chown them to the YugabyteDB OS user.</dd>
+
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="fail" data-group="X">
+<summary><span class="state fail">FAIL</span><span class="id">X.4</span><span>Ensure server-to-server connections require a client certificate</span>
+<span class="tag">Beyond CIS</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>yb-master RPC is neither encrypted nor authenticated (see 7.2); yb-tserver RPC is neither encrypted nor authenticated (see 7.2). Anyone who can reach the RPC ports can run administrative commands such as yb-admin.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-master --node_to_node_encryption_use_client_certificates=false ()</li><li>yb-tserver --node_to_node_encryption_use_client_certificates=false ()</li></ul></dd>
+<dt>Audit</dt><dd>node_to_node_encryption_use_client_certificates must be true on every local yb-master and yb-tserver. CIS 7.2 turns on encryption, which proves the server to the client; without this flag the server accepts any client, so anyone who can reach the RPC ports (7100, 9100) and holds the public CA certificate can run yb-admin commands.</dd>
+<dt>Remediation</dt><dd>Start every yb-master and yb-tserver with --node_to_node_encryption_use_client_certificates=true (all nodes need node certificates signed by the cluster CA; change it with a rolling restart), and restrict the RPC ports to the cluster&#39;s own hosts.</dd>
+
+<dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/">https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/</a></div></dd>
+</dl></div>
+</details>
+
+
+<details class="row" data-state="skip" data-group="X">
+<summary><span class="state skip">SKIP</span><span class="id">X.5</span><span>Ensure the CA private key is not stored on database nodes</span>
+<span class="tag">Beyond CIS</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>not applicable: no certificate directory is configured (see 7.2)</dd>
+
+
+
+<dt>Audit</dt><dd>Look in certs_dir and certs_for_client_dir for the private key of a CA certificate. A node needs its own key and the CA certificate; with the CA key, whoever compromises one node can issue certificates for every node and client.</dd>
+<dt>Remediation</dt><dd>Move the CA private key (ca.key) off the node to where certificates are issued (an offline host, a vault or your PKI). Keep ca.crt.</dd>
+
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.6</span><span>Ensure password logins are protected against guessing</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>login profiles are off, so failed logins never lock an account; passwordcheck is not loaded, so weak passwords are accepted. If logins are checked by LDAP or certificates, confirm that system enforces this instead.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-tserver --ysql_enable_profile=false ()</li><li>0 login profile(s), attached to 0 role(s)</li></ul></dd>
+<dt>Audit</dt><dd>Check that login profiles are enabled (ysql_enable_profile) and attached to roles, so failed attempts lock an account, and that passwordcheck is in shared_preload_libraries, so weak passwords are refused. The benchmark&#39;s password section covers neither.</dd>
+<dt>Remediation</dt><dd>Start yb-tserver with --ysql_enable_profile=true, CREATE PROFILE &lt;name&gt; LIMIT FAILED_LOGIN_ATTEMPTS &lt;n&gt;, and ALTER ROLE &lt;role&gt; PROFILE &lt;name&gt; for every login role. Add passwordcheck to shared_preload_libraries.</dd>
+<dt>Note</dt><dd>Where logins are checked by LDAP or by certificates, that system enforces this and the WARN can be accepted.</dd>
+<dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/secure/enable-authentication/ysql-login-profiles/">https://docs.yugabyte.com/preview/secure/enable-authentication/ysql-login-profiles/</a></div></dd>
+</dl></div>
+</details>
+
+
+<details class="row" data-state="pass" data-group="X">
+<summary><span class="state pass">PASS</span><span class="id">X.7</span><span>Ensure PUBLIC cannot create objects in the public schema</span>
+<span class="tag">Beyond CIS</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>PUBLIC cannot create objects in the public schema of any database.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>2 database(s) checked</li></ul></dd>
+<dt>Audit</dt><dd>In every database, PUBLIC must not have CREATE on schema public. Releases based on PostgreSQL 11 grant it by default, which lets any role plant objects that other users run by accident (CVE-2018-1058).</dd>
+<dt>Remediation</dt><dd>REVOKE CREATE ON SCHEMA public FROM PUBLIC; in every database, including template1 so new databases inherit it.</dd>
 
 
 </dl></div>

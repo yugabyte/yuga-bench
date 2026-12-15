@@ -256,6 +256,25 @@ func (h Host) SudoRules() ([]SudoRule, error) {
 	return out, nil
 }
 
+// Container says what kind of container the node is, or "" when it is not
+// one (or yuga-bench cannot tell). A container has no init system of its own
+// and uses its host's clock, which changes what 1.2 and 1.7 can observe.
+func (h Host) Container() string {
+	exists := func(p string) bool { _, err := os.Stat(h.Path(p)); return err == nil }
+	cgroup, _ := h.ReadFile("/proc/1/cgroup")
+	switch {
+	case exists("/var/run/secrets/kubernetes.io") || strings.Contains(string(cgroup), "kubepods"):
+		return "a Kubernetes pod"
+	case exists("/run/.containerenv"):
+		return "a Podman container"
+	case exists("/.dockerenv") || strings.Contains(string(cgroup), "docker"):
+		return "a Docker container"
+	case strings.Contains(string(cgroup), "containerd") || strings.Contains(string(cgroup), "libpod"):
+		return "a container"
+	}
+	return ""
+}
+
 // TimeSyncProcesses returns running time synchronisation daemons.
 func (h Host) TimeSyncProcesses() []string {
 	names := map[string]bool{"chronyd": true, "ntpd": true, "systemd-timesyncd": true,

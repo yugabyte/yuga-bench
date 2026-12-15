@@ -2,6 +2,8 @@ package checks
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"os"
@@ -19,6 +21,10 @@ func init() {
 	register("web_ui_exposure", checkWebUI)
 	register("encryption_at_rest", checkEncryptionAtRest)
 	register("data_dir_permissions", checkDataDirs)
+	register("rpc_client_certs", checkRPCClientCerts)
+	register("ca_private_key", checkCAPrivateKey)
+	register("login_protection", checkLoginProtection)
+	register("public_schema_create", checkPublicSchemaCreate)
 }
 
 func isLoopback(host string) bool {
@@ -164,4 +170,158 @@ func ownerNote(fi os.FileInfo) string {
 		return fmt.Sprintf(", owner uid %d", uid)
 	}
 	return ""
+}
+
+// X.4
+func checkRPCClientCerts(_ context.Context, env *Env, _ *bench.Check) Outcome {
+	var ev, problems []string
+	for _, s := range servers(env.Node) {
+		enc, _, _ := s.Flag("use_node_to_node_encryption")
+		cc, src, _ := s.Flag("node_to_node_encryption_use_client_certificates")
+		if cc == "" {
+			cc = "false" // the server default
+		}
+		ev = append(ev, fmt.Sprintf("yb-%s --node_to_node_encryption_use_client_certificates=%s (%s)", s.Kind, cc, src))
+		switch {
+		case !isTrue(enc):
+			problems = append(problems, fmt.Sprintf("yb-%s RPC is neither encrypted nor authenticated (see 7.2)", s.Kind))
+		case !isTrue(cc):
+			problems = append(problems, fmt.Sprintf("yb-%s accepts RPC connections from clients that present no certificate", s.Kind))
+		}
+	}
+	if len(problems) > 0 {
+		return fail(strings.Join(problems, "; ")+". Anyone who can reach the RPC ports can run administrative commands such as yb-admin.", ev...)
+	}
+	return pass("Server-to-server connections require a client certificate.", ev...)
+}
+
+// X.5
+func checkCAPrivateKey(_ context.Context, env *Env, _ *bench.Check) Outcome {
+	var dirs, ev, found, unread []string
+	for _, s := range servers(env.Node) {
+		for _, f := range []string{"certs_dir", "certs_for_client_dir"} {
+			if d, _, _ := s.Flag(f); d != "" && !contains(dirs, d) {
+				dirs = append(dirs, d)
+			}
+		}
+	}
+	if len(dirs) == 0 {
+		return Outcome{State: bench.Skip, Reason: "not applicable: no certificate directory is configured (see 7.2)"}
+	}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(env.Node.Host.Path(dir))
+		if err != nil {
+			unread = append(unread, fmt.Sprintf("%s (%v)", dir, err))
+			continue
+		}
+		cas := 0
+		for _, e := range entries {
+			ext := filepath.Ext(e.Name())
+			if e.IsDir() || (ext != ".crt" && ext != ".pem") {
+				continue
+			}
+			data, err := env.Node.Host.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			block, _ := pem.Decode(data)
+			if block == nil || block.Type != "CERTIFICATE" {
+				continue
+			}
+			c, err := x509.ParseCertificate(block.Bytes)
+			if err != nil || !c.IsCA {
+				continue
+			}
+			cas++
+			key := filepath.Join(dir, strings.TrimSuffix(e.Name(), ext)+".key")
+			if _, err := os.Stat(env.Node.Host.Path(key)); err == nil {
+				found = append(found, fmt.Sprintf("%s (key of CA %q)", key, c.Subject.CommonName))
+			}
+		}
+		ev = append(ev, fmt.Sprintf("%s: %d CA certificate(s)", dir, cas))
+	}
+	switch {
+	case len(found) > 0:
+		return fail("A CA private key is stored on this node: "+strings.Join(found, ", ")+". Whoever compromises the node can issue certificates for every node and client.", ev...)
+	case len(unread) > 0:
+		return warn("certificate directory could not be read: "+strings.Join(unread, ", "), ev...)
+	}
+	return pass("No CA private key is stored in the certificate directories.", ev...)
+}
+
+// X.6
+func checkLoginProtection(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	var ev, gaps []string
+	flag, src, _ := env.Node.TServer.Flag("ysql_enable_profile")
+	if flag == "" {
+		flag = "false" // the server default
+	}
+	ev = append(ev, fmt.Sprintf("yb-tserver --ysql_enable_profile=%s (%s)", flag, src))
+	attached := ""
+	if env.YSQL != nil {
+		rows, err := env.YSQL.Query(ctx, "", `
+			SELECT (SELECT count(*) FROM pg_yb_profile)::text AS profiles,
+			       (SELECT count(*) FROM pg_yb_role_profile)::text AS attached`)
+		if err != nil {
+			ev = append(ev, "login profiles not readable: "+err.Error())
+		} else if len(rows) == 1 {
+			attached = rows[0]["attached"]
+			ev = append(ev, fmt.Sprintf("%s login profile(s), attached to %s role(s)", rows[0]["profiles"], attached))
+		}
+	}
+	switch {
+	case !isTrue(flag):
+		gaps = append(gaps, "login profiles are off, so failed logins never lock an account")
+	case attached == "0":
+		gaps = append(gaps, "login profiles are on but no role has one, so failed logins never lock an account")
+	}
+	spl, err := env.Setting(ctx, "shared_preload_libraries")
+	switch {
+	case err != nil:
+		ev = append(ev, "shared_preload_libraries not readable: "+err.Error())
+	case !contains(splitCSV(spl.Text), "passwordcheck"):
+		gaps = append(gaps, "passwordcheck is not loaded, so weak passwords are accepted")
+	default:
+		ev = append(ev, "passwordcheck is in shared_preload_libraries")
+	}
+	if len(gaps) > 0 {
+		return warn(strings.Join(gaps, "; ")+". If logins are checked by LDAP or certificates, confirm that system enforces this instead.", ev...)
+	}
+	return pass("Failed logins lock accounts and weak passwords are refused.", ev...)
+}
+
+// X.7
+func checkPublicSchemaCreate(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	var open, ev []string
+	checked := 0
+	errs, err := forEachDB(ctx, env, func(db string) error {
+		rows, err := env.YSQL.Query(ctx, db, `
+			SELECT n.nspname FROM pg_namespace n
+			WHERE n.nspname = 'public' AND has_schema_privilege('public', n.oid, 'CREATE')`)
+		if err != nil {
+			return err
+		}
+		checked++
+		if len(rows) > 0 {
+			open = append(open, db)
+		}
+		return nil
+	})
+	if err != nil {
+		return unavailable("database list", err)
+	}
+	for _, e := range errs {
+		ev = append(ev, "error: "+e)
+	}
+	ev = append(ev, fmt.Sprintf("%d database(s) checked", checked))
+	switch {
+	case len(open) > 0:
+		return fail(fmt.Sprintf("PUBLIC can create objects in schema public of %d database(s): %s", len(open), strings.Join(capList(open, 20), ", ")), ev...)
+	case len(errs) > 0:
+		return warn("could not inspect every database", ev...)
+	}
+	return pass("PUBLIC cannot create objects in the public schema of any database.", ev...)
 }

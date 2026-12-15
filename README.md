@@ -127,10 +127,10 @@ works is a manual control). The summary therefore shows them next to it, and the
 lists the manual controls that fail:
 
 ```text
-Automated (scored) compliance: 60.0%
-  Automated controls: 18 of 30 PASS (12 FAIL, 0 WARN)
-  Manual controls, not in the score: 5 PASS, 11 FAIL, 8 to review
-Every control with a verdict, automated and manual: 23 of 46 PASS (50.0%)
+Automated (scored) compliance: 62.1%
+  Automated controls: 18 of 29 PASS (11 FAIL, 0 WARN)
+  Manual controls, not in the score: 3 PASS, 9 FAIL, 9 to review
+Every control with a verdict, automated and manual: 21 of 41 PASS (51.2%)
 ```
 
 The last line is a second number, not a CIS one: of every control that ended in `PASS` or
@@ -144,8 +144,8 @@ both. Profiles are cumulative, as in the benchmark: Level 2 includes every Level
 
 ```text
 == By CIS profile ==
-Level 1              44 checks: 21 PASS, 17 FAIL, 1 WARN, 5 INFO, 0 SKIP; automated compliance 59.3%
-Level 2 (L1-L2)      54 checks: 23 PASS, 23 FAIL, 1 WARN, 7 INFO, 0 SKIP; automated compliance 60.0%
+Level 1              44 checks: 19 PASS, 15 FAIL, 0 WARN, 6 INFO, 4 SKIP; automated compliance 61.5%
+Level 2 (L1-L2)      54 checks: 21 PASS, 20 FAIL, 1 WARN, 8 INFO, 4 SKIP; automated compliance 62.1%
 ```
 
 The text and HTML reports show this breakdown; JSON has it as `totals.profiles`.
@@ -348,6 +348,10 @@ records it in the report's *Note* field.
   [cfg/releases.yaml](cfg/releases.yaml) (from the YugabyteDB release page). Where that file
   records the latest patch of the series, a node behind it gets a WARN. The file is only as
   current as its `updated` date; keep it current.
+- **1.2 / 1.7** — a container has no systemd and uses its host's clock. When the node is a
+  container and no unit or time daemon is visible, 1.2 is INFO (the runtime or orchestrator
+  restarts the servers) and 1.7 is a WARN to check the host, not a FAIL the node cannot fix.
+  A daemon that is visible, as with a shared process namespace, is judged as usual.
 - **1.3** — under-replicated tablets give a WARN, not a FAIL: they are normal for a short time
   after a node restarts.
 - **3.1.3** — the setting only applies to new files, so log files the logging collector already
@@ -357,6 +361,10 @@ records it in the report's *Note* field.
 - **3.3** — auditing that is on but narrowed by a `ycql_audit_included_*` or
   `ycql_audit_excluded_*` flag gives a WARN. The default exclusion of the system keyspaces
   does not.
+- **3.1.7 – 3.1.10** — the four syslog settings have no effect unless `log_destination`
+  includes `syslog`. When it does not, they are SKIP, so the default `syslog_ident` no longer
+  lowers the score of a node that never writes to syslog. This departs from a literal reading
+  of the benchmark; the `when:` line on each check in `controls.yaml` is what does it.
 - **3.1.10** — the benchmark gives no single correct `syslog_ident`; the generic default
   `postgres` fails (policy keys `syslog_ident_disallowed`, `syslog_ident_regex`).
 - **4.3** — functions owned by extensions are excluded; approved functions go in
@@ -377,6 +385,9 @@ records it in the report's *Note* field.
   fails the control until its password is reset.
 - **6.2** — a plain `host` rule also matches connections without TLS, so it gives a WARN unless
   an earlier `hostnossl all all all reject` rule comes first.
+- **7.1** — nine of the sixteen settings the benchmark lists here are also controls of their
+  own (3.1.17 – 3.1.22, 3.2, 5.9, 7.3). 7.1 shows all sixteen and judges the seven that no
+  other control covers, so one wrong setting is one failure and not two.
 - **7.2 / 7.3** — besides the flags: an expired certificate or a private key readable by group
   or others fails; a certificate within `tls_cert_expiry_warn_days` (30) of expiry, or a
   certificate directory yuga-bench cannot read, gives a WARN; TLS older than 1.2 fails.
@@ -393,7 +404,7 @@ records it in the report's *Note* field.
 ## Beyond the CIS benchmark (group X)
 
 The benchmark has no recommendation for some risks that matter on a real node. yuga-bench
-checks three of them in a group of their own, `X`, defined in
+checks seven of them in a group of their own, `X`, defined in
 [cfg/cis-2.0/extras.yaml](cfg/cis-2.0/extras.yaml):
 
 | ID | Type | What it checks |
@@ -401,6 +412,10 @@ checks three of them in a group of their own, `X`, defined in
 | X.1 | manual | The yb-master and yb-tserver web UIs are not open to the network. They serve plain HTTP with no login unless configured otherwise, even when TLS is on for the database. A firewall is invisible to yuga-bench, so an open binding is a `WARN` to confirm. |
 | X.2 | manual | Cluster-wide encryption at rest (`yb-admin is_encryption_enabled`). Volume encryption by the platform is invisible to yuga-bench, so "off" is a `WARN` to confirm. |
 | X.3 | automated | Data and WAL directories give no access to other OS users. CIS 2.1 checks the umask, which does not change files written before it was tightened. |
+| X.4 | automated | Server-to-server connections require a client certificate (`node_to_node_encryption_use_client_certificates`). With encryption alone the server accepts any client, so anyone who can reach ports 7100 and 9100 with the public CA certificate can run `yb-admin`. |
+| X.5 | automated | No CA private key in the certificate directories. A node needs its own key and the CA certificate, not the key that can sign certificates for every node. |
+| X.6 | manual | Password logins are protected against guessing: login profiles lock an account after failed attempts, and `passwordcheck` refuses weak passwords. With LDAP or certificate logins that system does this, so a gap is a `WARN` to confirm. |
+| X.7 | automated | `PUBLIC` cannot create objects in the `public` schema. Releases based on PostgreSQL 11 allow it by default. |
 
 These checks are kept apart from the benchmark on purpose:
 

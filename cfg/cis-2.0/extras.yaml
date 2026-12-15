@@ -46,3 +46,48 @@ groups:
           builtin: data_dir_permissions
           description: For every directory in fs_data_dirs and fs_wal_dirs, the directory itself, or yb-data and pg_data inside it, must give no access to "others" and must belong to the account that runs the servers. CIS 2.1 only checks the umask, which does not change files that already exist.
         remediation: chmod o-rwx <data dir> for every directory in fs_data_dirs and fs_wal_dirs, and chown them to the YugabyteDB OS user.
+
+      - id: "X.4"
+        text: Ensure server-to-server connections require a client certificate
+        type: automated
+        level: 1
+        targets: [node]
+        audit:
+          builtin: rpc_client_certs
+          description: node_to_node_encryption_use_client_certificates must be true on every local yb-master and yb-tserver. CIS 7.2 turns on encryption, which proves the server to the client; without this flag the server accepts any client, so anyone who can reach the RPC ports (7100, 9100) and holds the public CA certificate can run yb-admin commands.
+        remediation: Start every yb-master and yb-tserver with --node_to_node_encryption_use_client_certificates=true (all nodes need node certificates signed by the cluster CA; change it with a rolling restart), and restrict the RPC ports to the cluster's own hosts.
+        references:
+          - https://docs.yugabyte.com/preview/secure/tls-encryption/server-to-server/
+
+      - id: "X.5"
+        text: Ensure the CA private key is not stored on database nodes
+        type: automated
+        level: 1
+        targets: [node]
+        audit:
+          builtin: ca_private_key
+          description: Look in certs_dir and certs_for_client_dir for the private key of a CA certificate. A node needs its own key and the CA certificate; with the CA key, whoever compromises one node can issue certificates for every node and client.
+        remediation: Move the CA private key (ca.key) off the node to where certificates are issued (an offline host, a vault or your PKI). Keep ca.crt.
+
+      - id: "X.6"
+        text: Ensure password logins are protected against guessing
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: login_protection
+          description: Check that login profiles are enabled (ysql_enable_profile) and attached to roles, so failed attempts lock an account, and that passwordcheck is in shared_preload_libraries, so weak passwords are refused. The benchmark's password section covers neither.
+        remediation: Start yb-tserver with --ysql_enable_profile=true, CREATE PROFILE <name> LIMIT FAILED_LOGIN_ATTEMPTS <n>, and ALTER ROLE <role> PROFILE <name> for every login role. Add passwordcheck to shared_preload_libraries.
+        notes: Where logins are checked by LDAP or by certificates, that system enforces this and the WARN can be accepted.
+        references:
+          - https://docs.yugabyte.com/preview/secure/enable-authentication/ysql-login-profiles/
+
+      - id: "X.7"
+        text: Ensure PUBLIC cannot create objects in the public schema
+        type: automated
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: public_schema_create
+          description: In every database, PUBLIC must not have CREATE on schema public. Releases based on PostgreSQL 11 grant it by default, which lets any role plant objects that other users run by accident (CVE-2018-1058).
+        remediation: REVOKE CREATE ON SCHEMA public FROM PUBLIC; in every database, including template1 so new databases inherit it.

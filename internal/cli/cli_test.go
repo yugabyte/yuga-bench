@@ -103,7 +103,7 @@ func TestRunAllFormats(t *testing.T) {
 			if len(rep.Results) != 54 || rep.Metadata.Benchmark != "cis-2.0" || rep.Metadata.SchemaVersion == "" {
 				t.Fatalf("json report: %d results, meta %+v", len(rep.Results), rep.Metadata)
 			}
-			if len(rep.Extras) != 3 || rep.Totals.Extras == nil || !rep.Extras[0].Extra || rep.Extras[0].Scored {
+			if len(rep.Extras) != 7 || rep.Totals.Extras == nil || !rep.Extras[0].Extra || rep.Extras[0].Scored {
 				t.Fatalf("json report: %d checks beyond CIS, totals %+v", len(rep.Extras), rep.Totals.Extras)
 			}
 			if out, err := run(t, append(base, "--format", "json", "--no-extras")...); err != nil || strings.Contains(out, `"extras"`) {

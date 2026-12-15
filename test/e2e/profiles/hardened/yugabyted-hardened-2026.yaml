@@ -12,7 +12,7 @@ sources:
       label: 2026.1.3.1-b6
 controls:
   "1.1": [INFO]
-  "1.2": [WARN]
+  "1.2": [INFO]
   "1.3": [PASS]
   "1.4": [PASS]
   "1.5": [PASS]
@@ -25,10 +25,10 @@ controls:
   "3.1.4": [PASS]
   "3.1.5": [PASS]
   "3.1.6": [PASS]
-  "3.1.7": [PASS]
-  "3.1.8": [PASS]
-  "3.1.9": [PASS]
-  "3.1.10": [PASS]
+  "3.1.7": [SKIP]
+  "3.1.8": [SKIP]
+  "3.1.9": [SKIP]
+  "3.1.10": [SKIP]
   "3.1.11": [PASS]
   "3.1.12": [PASS]
   "3.1.13": [PASS]

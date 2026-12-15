@@ -36,6 +36,8 @@ type fakeYSQL struct {
 	authPw   string
 	authMore []collect.Row // other pg_authid rows
 	members  []collect.Row // privileged role memberships
+	profiles []collect.Row // login profile counts; nil = none exist
+	pubOpen  bool          // PUBLIC may CREATE in schema public of "app"
 	defACL   []collect.Row // default privileges, database "app"
 	colACL   []collect.Row // column grants, database "app"
 	hba      []collect.Row
@@ -88,6 +90,16 @@ func (f *fakeYSQL) Query(_ context.Context, db, sql string, args ...any) ([]coll
 	case strings.Contains(sql, "prosecdef"):
 		if db == "app" {
 			return f.secdef, nil
+		}
+		return nil, nil
+	case strings.Contains(sql, "pg_yb_role_profile"):
+		if f.profiles == nil {
+			return []collect.Row{{"profiles": "0", "attached": "0"}}, nil
+		}
+		return f.profiles, nil
+	case strings.Contains(sql, "has_schema_privilege"):
+		if db == "app" && f.pubOpen {
+			return []collect.Row{{"nspname": "public"}}, nil
 		}
 		return nil, nil
 	case strings.Contains(sql, "pg_default_acl"):
@@ -156,7 +168,7 @@ func (f fakeRunner) Run(_ context.Context, name string, args ...string) ([]byte,
 var auditTime = time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC)
 
 // testCert returns a self-signed PEM certificate that expires at notAfter.
-func testCert(t *testing.T, notAfter time.Time) string {
+func testCert(t *testing.T, notAfter time.Time, ca ...bool) string {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -164,6 +176,9 @@ func testCert(t *testing.T, notAfter time.Time) string {
 	}
 	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "10.0.0.5"},
 		NotBefore: notAfter.Add(-2 * 365 * 24 * time.Hour), NotAfter: notAfter}
+	if len(ca) > 0 && ca[0] {
+		tmpl.IsCA, tmpl.BasicConstraintsValid, tmpl.KeyUsage = true, true, x509.KeyUsageCertSign
+	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
 		t.Fatal(err)
@@ -191,6 +206,8 @@ type scenario struct {
 	dataMode     os.FileMode            // mode of the data directory; 0 = 0700
 	ybDataMode   os.FileMode            // mode of yb-data inside it; 0 = 0755
 	logFiles     map[string]os.FileMode // files in /var/log/yb
+	container    bool                   // the node is a container
+	caKey        bool                   // the CA and its private key are in the certs directory
 }
 
 func hardened() *scenario {
@@ -325,6 +342,16 @@ func (s *scenario) env(t *testing.T) *Env {
 		t.Fatal(err)
 	}
 
+	if s.container {
+		write("/run/.containerenv", "")
+	}
+	if s.caKey {
+		write("/opt/yb/certs/ca.crt", testCert(t, auditTime.Add(365*24*time.Hour), true))
+		caKey := filepath.Join(root, "/opt/yb/certs/ca.key")
+		if err := os.WriteFile(caKey, []byte("key"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, m := range s.logFiles {
 		write("/var/log/yb/"+name, "log")
 		if err := os.Chmod(filepath.Join(root, "/var/log/yb", name), m); err != nil {
@@ -409,7 +436,8 @@ func runAll(t *testing.T, env *Env) map[string]bench.Result {
 func TestHardenedNodePassesAllAutomatedChecks(t *testing.T) {
 	res := runAll(t, hardened().env(t))
 	for id, r := range res {
-		if r.Type == bench.Automated && r.State != bench.Pass {
+		// The syslog controls do not apply: the fixture logs to stderr.
+		if r.Type == bench.Automated && r.State != bench.Pass && id != "3.1.10" {
 			t.Errorf("%s %s: %s — %s %v", id, r.Text, r.State, r.Reason, r.Evidence)
 		}
 		if r.State == bench.Fail {
@@ -432,7 +460,7 @@ func TestDefaultInstallFailures(t *testing.T) {
 		"1.5", // 2.20 is end of life
 		"1.6", // root
 		"2.1", // umask 0022
-		"3.1.4", "3.1.10", "3.1.17", "3.1.18", "3.1.19", "3.1.21", "3.1.22", "3.1.23",
+		"3.1.4", "3.1.17", "3.1.18", "3.1.19", "3.1.21", "3.1.22", "3.1.23",
 		"3.2",        // pgaudit missing
 		"3.3",        // ycql audit off
 		"4.3",        // security definer
@@ -443,7 +471,7 @@ func TestDefaultInstallFailures(t *testing.T) {
 		"5.7",        // default password
 		"5.8", "6.2", // trust over TCP
 		"5.9", // md5
-		"7.1", "7.2", "7.3",
+		"7.2", "7.3",
 	}
 	for _, id := range wantFail {
 		if res[id].State != bench.Fail {
@@ -740,8 +768,8 @@ func extras(t *testing.T, s *scenario) map[string]bench.Result {
 		}
 		out[r.ID] = r
 	}
-	if len(out) != 3 {
-		t.Fatalf("expected 3 checks beyond the benchmark, got %d", len(out))
+	if len(out) != 7 {
+		t.Fatalf("expected 7 checks beyond the benchmark, got %d", len(out))
 	}
 	return out
 }
@@ -897,4 +925,114 @@ func TestNarrowedYCQLAuditWarns33(t *testing.T) {
 	s = hardened()
 	s.tserverFlags["ycql_enable_audit_log"] = "false"
 	wantState(t, "off", state(t, s, "3.3"), bench.Fail, "expected true")
+}
+
+// ---- controls that do not apply, and controls counted twice ------------------
+
+func TestSyslogControlsSkippedWithoutSyslog(t *testing.T) {
+	// The default install has syslog_ident=postgres, which fails 3.1.10 when
+	// the server logs to syslog, and is irrelevant when it does not.
+	res := runAll(t, defaults().env(t))
+	for _, id := range []string{"3.1.7", "3.1.8", "3.1.9", "3.1.10"} {
+		wantState(t, id+" logging to stderr", res[id], bench.Skip, "does not log to syslog")
+	}
+	wantState(t, "3.1.1 still judged", res["3.1.1"], bench.Pass, "")
+
+	s := defaults()
+	s.ysql.settings["log_destination"] = "stderr,syslog"
+	res = runAll(t, s.env(t))
+	wantState(t, "3.1.10 logging to syslog", res["3.1.10"], bench.Fail, "")
+	wantState(t, "3.1.7 logging to syslog", res["3.1.7"], bench.Pass, "")
+}
+
+func TestContainerNodes(t *testing.T) {
+	// No time daemon and no systemd unit: a FAIL and a WARN on a host...
+	s := hardened()
+	s.systemd = false
+	delete(s.runner, "timedatectl --value")
+	host := s.env(t)
+	if err := os.RemoveAll(host.Node.Host.Path("/proc/400")); err != nil {
+		t.Fatal(err)
+	}
+	res := runAll(t, host)
+	wantState(t, "1.7 on a host", res["1.7"], bench.Fail, "No time synchronization daemon")
+	wantState(t, "1.2 on a host", res["1.2"], bench.Warn, "No YugabyteDB systemd unit")
+
+	// ...and things the node cannot observe or do when it is a container.
+	s = hardened()
+	s.systemd, s.container = false, true
+	delete(s.runner, "timedatectl --value")
+	c := s.env(t)
+	if err := os.RemoveAll(c.Node.Host.Path("/proc/400")); err != nil {
+		t.Fatal(err)
+	}
+	res = runAll(t, c)
+	wantState(t, "1.7 in a container", res["1.7"], bench.Warn, "Check time sync on the host")
+	wantState(t, "1.2 in a container", res["1.2"], bench.Info, "container runtime or orchestrator")
+
+	// A daemon that is visible is judged as before, container or not.
+	s = hardened()
+	s.container = true
+	wantState(t, "1.7 in a container that sees the daemon", runAll(t, s.env(t))["1.7"], bench.Pass, "")
+}
+
+func TestRuntimeParametersCountedOnce71(t *testing.T) {
+	// log_connections=off is 3.1.17's failure, not also 7.1's.
+	s := hardened()
+	s.ysql.settings["log_connections"] = "off"
+	res := runAll(t, s.env(t))
+	wantState(t, "3.1.17", res["3.1.17"], bench.Fail, "")
+	wantState(t, "7.1", res["7.1"], bench.Pass, "1 other mismatch(es) are counted under their own controls")
+	if !strings.Contains(strings.Join(res["7.1"].Evidence, "\n"), "MISMATCH, counted under 3.1.17") {
+		t.Errorf("7.1 evidence does not show the mismatch: %v", res["7.1"].Evidence)
+	}
+
+	// A setting only 7.1 judges still fails it.
+	s = hardened()
+	s.ysql.settings["allow_system_table_mods"] = "on"
+	wantState(t, "7.1 own setting", runAll(t, s.env(t))["7.1"], bench.Fail, "allow_system_table_mods")
+}
+
+// ---- more checks beyond the benchmark ----------------------------------------
+
+func TestRPCClientCerts(t *testing.T) {
+	wantState(t, "encryption only", extras(t, hardened())["X.4"], bench.Fail, "present no certificate")
+
+	s := hardened()
+	for _, f := range []map[string]string{s.tserverFlags, s.masterFlags} {
+		f["node_to_node_encryption_use_client_certificates"] = "true"
+	}
+	wantState(t, "client certificates required", extras(t, s)["X.4"], bench.Pass, "")
+
+	wantState(t, "no TLS at all", extras(t, defaults())["X.4"], bench.Fail, "neither encrypted nor authenticated")
+}
+
+func TestCAPrivateKeyOnNode(t *testing.T) {
+	wantState(t, "node certificate only", extras(t, hardened())["X.5"], bench.Pass, "")
+
+	s := hardened()
+	s.caKey = true
+	wantState(t, "CA key present", extras(t, s)["X.5"], bench.Fail, "/opt/yb/certs/ca.key")
+
+	wantState(t, "no TLS configured", extras(t, defaults())["X.5"], bench.Skip, "no certificate directory")
+}
+
+func TestLoginProtection(t *testing.T) {
+	wantState(t, "nothing configured", extras(t, hardened())["X.6"], bench.Warn, "login profiles are off")
+
+	s := hardened()
+	s.tserverFlags["ysql_enable_profile"] = "true"
+	s.ysql.settings["shared_preload_libraries"] += ",passwordcheck"
+	wantState(t, "profiles on, none attached", extras(t, s)["X.6"], bench.Warn, "no role has one")
+
+	s.ysql.profiles = []collect.Row{{"profiles": "1", "attached": "3"}}
+	wantState(t, "profiles attached and passwordcheck loaded", extras(t, s)["X.6"], bench.Pass, "")
+}
+
+func TestPublicSchemaCreate(t *testing.T) {
+	wantState(t, "closed", extras(t, hardened())["X.7"], bench.Pass, "")
+
+	s := hardened()
+	s.ysql.pubOpen = true
+	wantState(t, "open in one database", extras(t, s)["X.7"], bench.Fail, "1 database(s): app")
 }

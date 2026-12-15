@@ -182,6 +182,16 @@ func evaluate(ctx context.Context, env *Env, c *bench.Check) (o Outcome) {
 	if skip := targetSkip(env.Node, c); skip != "" {
 		return Outcome{State: bench.Skip, Reason: skip}
 	}
+	// A condition that cannot be read does not skip the check: it is
+	// better to judge a setting that may not matter than to hide one.
+	if w := c.When; w != nil {
+		if v, err := env.Setting(ctx, w.Setting); err == nil {
+			if ok, err := w.Holds(v, env.Policy); err == nil && !ok {
+				return Outcome{State: bench.Skip, Actual: v.Text, Source: "ysql:" + w.Setting,
+					Reason: strings.TrimSpace(fmt.Sprintf("not applicable: %s = %s. %s", w.Setting, v.Text, w.Reason))}
+			}
+		}
+	}
 	switch {
 	case c.Audit.Builtin != "":
 		b, ok := registry[c.Audit.Builtin]

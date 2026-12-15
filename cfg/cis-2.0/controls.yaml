@@ -37,7 +37,7 @@ groups:
         targets: [node]
         audit:
           builtin: systemd_enabled
-          description: Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target.
+          description: Look for yb-master / yb-tserver / yugabyted systemd units (system and per-user) and check they are enabled for the default target. In a container there is no systemd; the result then points at the container runtime's restart policy.
         remediation: Create a systemd unit for each YugabyteDB server running on the node and enable it (systemctl enable <unit>, or systemctl --user enable for YugabyteDB Anywhere user units).
         references:
           - https://man7.org/linux/man-pages/man1/systemctl.1.html
@@ -94,7 +94,7 @@ groups:
         targets: [node]
         audit:
           builtin: time_sync
-          description: Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized.
+          description: Check that a time-sync daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) runs and, where timedatectl is available, that the clock reports synchronized. A container uses its host's clock and cannot see the host's daemon, so there the result is a warning to check the host.
         remediation: Install and enable chrony (or an equivalent) on every node and point it at the same reliable time sources.
 
   - id: "2"
@@ -192,6 +192,7 @@ groups:
         type: manual
         level: 1
         targets: [tserver]
+        when: {setting: log_destination, compare: {op: has, value: syslog}, reason: "The server does not log to syslog, so this setting has no effect."}
         audit: {setting: syslog_facility}
         tests:
           test_items:
@@ -204,6 +205,7 @@ groups:
         type: manual
         level: 1
         targets: [tserver]
+        when: {setting: log_destination, compare: {op: has, value: syslog}, reason: "The server does not log to syslog, so this setting has no effect."}
         audit: {setting: syslog_sequence_numbers}
         tests:
           test_items:
@@ -216,6 +218,7 @@ groups:
         type: manual
         level: 1
         targets: [tserver]
+        when: {setting: log_destination, compare: {op: has, value: syslog}, reason: "The server does not log to syslog, so this setting has no effect."}
         audit: {setting: syslog_split_messages}
         tests:
           test_items:
@@ -228,6 +231,7 @@ groups:
         type: automated
         level: 1
         targets: [tserver]
+        when: {setting: log_destination, compare: {op: has, value: syslog}, reason: "The server does not log to syslog, so this setting has no effect."}
         audit: {setting: syslog_ident}
         tests:
           bin_op: and
@@ -618,7 +622,7 @@ groups:
         targets: [tserver]
         audit:
           builtin: runtime_parameters
-          description: Compare the security-relevant pg_settings listed in the benchmark against their required values.
+          description: Compare the security-relevant pg_settings listed in the benchmark against their required values. Settings that another control already judges (3.1.17-3.1.22, 3.2, 5.9, 7.3) are shown here and counted there, so one wrong setting is one failure.
         remediation: Set the failing parameters with --ysql_pg_conf_csv on every yb-tserver and restart.
 
       - id: "7.2"

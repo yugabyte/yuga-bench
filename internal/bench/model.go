@@ -67,17 +67,35 @@ type Group struct {
 
 // Check is one CIS recommendation.
 type Check struct {
-	ID          string    `yaml:"id" json:"id"`
-	Text        string    `yaml:"text" json:"text"`
-	Type        CheckType `yaml:"type" json:"type"`
-	Level       int       `yaml:"level" json:"level"`
-	Targets     []Target  `yaml:"targets" json:"targets,omitempty"`
-	Audit       Audit     `yaml:"audit" json:"audit"`
-	Tests       *Tests    `yaml:"tests" json:"tests,omitempty"`
-	Remediation string    `yaml:"remediation" json:"remediation,omitempty"`
-	Default     string    `yaml:"default" json:"default,omitempty"`
-	Notes       string    `yaml:"notes" json:"notes,omitempty"`
-	References  []string  `yaml:"references" json:"references,omitempty"`
+	ID      string    `yaml:"id" json:"id"`
+	Text    string    `yaml:"text" json:"text"`
+	Type    CheckType `yaml:"type" json:"type"`
+	Level   int       `yaml:"level" json:"level"`
+	Targets []Target  `yaml:"targets" json:"targets,omitempty"`
+	// When, if set, makes the check apply only while a YSQL setting
+	// satisfies a comparison; otherwise the result is SKIP.
+	When        *Condition `yaml:"when,omitempty" json:"when,omitempty"`
+	Audit       Audit      `yaml:"audit" json:"audit"`
+	Tests       *Tests     `yaml:"tests" json:"tests,omitempty"`
+	Remediation string     `yaml:"remediation" json:"remediation,omitempty"`
+	Default     string     `yaml:"default" json:"default,omitempty"`
+	Notes       string     `yaml:"notes" json:"notes,omitempty"`
+	References  []string   `yaml:"references" json:"references,omitempty"`
+}
+
+// Condition says when a check applies.
+type Condition struct {
+	// Setting is the YSQL run-time parameter to read.
+	Setting string  `yaml:"setting" json:"setting"`
+	Compare Compare `yaml:"compare" json:"compare"`
+	// Reason is shown when the check is skipped.
+	Reason string `yaml:"reason,omitempty" json:"reason,omitempty"`
+}
+
+// Holds evaluates the condition against the value of its setting.
+func (c *Condition) Holds(v Value, p Policy) (bool, error) {
+	ok, _, err := TestItem{Compare: &c.Compare}.evaluate(v, p)
+	return ok, err
 }
 
 // Audit describes where the evidence for a check comes from. Exactly one
@@ -138,6 +156,9 @@ func (c *Controls) Validate() error {
 			}
 			if ch.Level != 1 && ch.Level != 2 {
 				return fmt.Errorf("check %s: level must be 1 or 2", ch.ID)
+			}
+			if w := ch.When; w != nil && (w.Setting == "" || !knownOp(w.Compare.Op)) {
+				return fmt.Errorf("check %s: when needs a setting and a known compare op", ch.ID)
 			}
 			n := 0
 			if ch.Audit.Setting != "" {

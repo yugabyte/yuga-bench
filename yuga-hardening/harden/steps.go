@@ -153,6 +153,7 @@ func stepTLS(_ context.Context, e *Env) error {
 		return err
 	}
 	e.logf("tls", "generated a private CA and a certificate for %s in %s (replace with your organisation's CA for production)", e.Host, dir)
+	e.logf("tls", "the CA private key %s is on this node: once every node has its certificate, move it to a safe place off the node (yuga-bench X.5)", filepath.Join(dir, "ca.key"))
 	return nil
 }
 

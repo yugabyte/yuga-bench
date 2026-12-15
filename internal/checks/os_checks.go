@@ -63,6 +63,9 @@ func checkSystemd(_ context.Context, env *Env, _ *bench.Check) Outcome {
 		}
 		ev = append(ev, fmt.Sprintf("%s [%s] %s: %s", u.Name, u.Scope, u.Path, state))
 	}
+	if c := env.Node.Host.Container(); len(units) == 0 && c != "" {
+		return info(fmt.Sprintf("This node is %s, which has no systemd. Restarting the servers is the job of the container runtime or orchestrator; confirm its restart policy.", c))
+	}
 	if len(units) == 0 {
 		return warn("No YugabyteDB systemd unit found; the servers may be started by cron, a script or by hand and will not restart on reboot.")
 	}
@@ -272,7 +275,9 @@ func checkTimeSync(ctx context.Context, env *Env, _ *bench.Check) Outcome {
 			}
 		}
 	}
-	switch {
+	switch c := env.Node.Host.Container(); {
+	case len(daemons) == 0 && c != "":
+		return warn(fmt.Sprintf("This node is %s: it uses its host's clock, and the host's time synchronization daemon is not visible from inside it. Check time sync on the host.", c), ev...)
 	case len(daemons) == 0:
 		return fail("No time synchronization daemon (chronyd, ntpd, systemd-timesyncd, ptp4l) is running.", ev...)
 	case synced == "no":
