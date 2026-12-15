@@ -94,7 +94,7 @@ a{color:inherit;text-decoration:none}
 </div>
 <div class="note bad">
 <b>Beyond the CIS benchmark, in neither number.</b>
-1 pass, <span style="color:var(--fail);font-weight:600">1 fail</span>, 4 to review. See group X at the end.
+2 pass, <span style="color:var(--fail);font-weight:600">1 fail</span>, 7 to review. See group X at the end.
 </div>
 
 
@@ -989,16 +989,16 @@ a{color:inherit;text-decoration:none}
 </dl></div>
 </details>
 
-<h2 data-group="X">X Beyond the CIS benchmark (not in the CIS score)<small>1 pass · 1 fail · 4 warn · 1 skip</small></h2>
+<h2 data-group="X">X Beyond the CIS benchmark (not in the CIS score)<small>2 pass · 1 fail · 7 warn · 1 skip</small></h2>
 <details class="row" data-state="warn" data-group="X">
-<summary><span class="state warn">WARN</span><span class="id">X.1</span><span>Ensure the server web UIs are not open to the network</span>
+<summary><span class="state warn">WARN</span><span class="id">X.1</span><span>Ensure the server web UIs and metrics endpoints are not open to the network</span>
 <span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
 <div class="body"><dl>
-<dt>Result</dt><dd>Web UI without a login, reachable from the network: yb-master on 0.0.0.0:7000, yb-tserver on 0.0.0.0:9000. It shows flags, tables and logs to anyone who can reach the port. Confirm a firewall restricts these ports.</dd>
+<dt>Result</dt><dd>Web endpoint without a login, reachable from the network: yb-master web UI on 0.0.0.0:7000, yb-tserver web UI on 0.0.0.0:9000. They show flags, tables, metrics and logs to anyone who can reach the port. Confirm a firewall restricts these ports.</dd>
 
 
 <dt>Evidence</dt><dd><ul class="ev"><li>yb-master web UI on 0.0.0.0:7000: password file not set, TLS certificate not set</li><li>yb-tserver web UI on 0.0.0.0:9000: password file not set, TLS certificate not set</li></ul></dd>
-<dt>Audit</dt><dd>Read webserver_interface, webserver_port, webserver_password_file and webserver_certificate_file of every local yb-master and yb-tserver. A web UI bound to a non-loopback address with no password answers anyone who can reach the port, over plain HTTP, even when TLS is on for the database. It shows flags, tables, tablets and logs.</dd>
+<dt>Audit</dt><dd>Read webserver_interface, webserver_port, webserver_password_file and webserver_certificate_file of every local yb-master and yb-tserver, and the addresses the YSQL metrics (13000), YCQL metrics (12000) and yugabyted UI (15433) ports really listen on. A web UI bound to a non-loopback address with no password answers anyone who can reach the port, over plain HTTP, even when TLS is on for the database. It shows flags, tables, tablets and logs.</dd>
 <dt>Remediation</dt><dd>Restrict the web ports (7000, 9000, 12000, 13000, 15433) to the monitoring and admin hosts with a firewall or security group, or bind them to a management interface (--webserver_interface). Where it fits your monitoring, also set --webserver_password_file and --webserver_certificate_file.</dd>
 <dt>Note</dt><dd>yuga-bench cannot see firewalls or security groups, so an exposed binding is a WARN for you to confirm, not a FAIL.</dd>
 
@@ -1098,6 +1098,70 @@ a{color:inherit;text-decoration:none}
 <dt>Remediation</dt><dd>REVOKE CREATE ON SCHEMA public FROM PUBLIC; in every database, including template1 so new databases inherit it.</dd>
 
 
+</dl></div>
+</details>
+
+
+<details class="row" data-state="pass" data-group="X">
+<summary><span class="state pass">PASS</span><span class="id">X.8</span><span>Ensure core dumps of the server processes are restricted</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>Core dumps are off for the server processes.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-master core file size limit: 0</li><li>yb-tserver core file size limit: 0</li><li>kernel.core_pattern: core</li></ul></dd>
+<dt>Audit</dt><dd>Read the core file size limit of every local yb-master and yb-tserver from /proc/&lt;pid&gt;/limits, and kernel.core_pattern. A core file is a copy of the process memory, which holds table data in clear, passwords and encryption keys, also when encryption at rest is on.</dd>
+<dt>Remediation</dt><dd>Start the servers with a core file size limit of 0 (LimitCORE=0 in the systemd unit, or ulimit -c 0), or send core files to a directory only root can read and remove them once they have been analysed.</dd>
+<dt>Note</dt><dd>Core files help diagnose crashes, so keeping them on a restricted path is a valid choice; that is why this is a WARN to confirm. In a container, kernel.core_pattern is the host&#39;s.</dd>
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.9</span><span>Ensure PUBLIC cannot connect to every database</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>Every role can connect to 1 database(s): app. A role made for one application can log in to the others and read whatever PUBLIC may read there. Confirm this is intended.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>app: PUBLIC CONNECT=true TEMP=true</li><li>postgres: PUBLIC CONNECT=true TEMP=true</li></ul></dd>
+<dt>Audit</dt><dd>List the databases on which PUBLIC holds CONNECT, other than templates, postgres and system_platform. PostgreSQL grants it on every new database, so a role created for one application can log in to all the others. CIS 4.4 reads table privileges, not database privileges.</dd>
+<dt>Remediation</dt><dd>REVOKE CONNECT, TEMPORARY ON DATABASE &lt;db&gt; FROM PUBLIC; then GRANT CONNECT ON DATABASE &lt;db&gt; TO the roles that need it.</dd>
+
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.10</span><span>Ensure login roles have a connection limit and their passwords expire</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>1 login role(s) have no connection limit, so one of them can use up every connection: app; 1 password(s) never expire: app. Accept this where passwords are rotated by another system or connections are capped by a pooler.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>app: superuser=false connection limit=-1 password=true no expiry=true</li><li>yugabyte: superuser=true connection limit=-1 password=true no expiry=false</li><li>yb_global_views_user: superuser=false connection limit=-1 password=false no expiry=true</li><li>3 login role(s), 1 of them superuser</li></ul></dd>
+<dt>Audit</dt><dd>For every role that can log in, read rolconnlimit and rolvaliduntil from pg_authid. Without a connection limit one role can use up every connection of the node; a password with no expiry stays valid for as long as nobody changes it. Superusers are listed as evidence, since a connection limit does not bind them.</dd>
+<dt>Remediation</dt><dd>ALTER ROLE &lt;role&gt; CONNECTION LIMIT &lt;n&gt;; ALTER ROLE &lt;role&gt; VALID UNTIL &#39;&lt;date&gt;&#39;; for every login role.</dd>
+<dt>Note</dt><dd>Accept the WARN where passwords are rotated by another system (LDAP, a vault) or connections are capped by a connection pooler.</dd>
+
+</dl></div>
+</details>
+
+
+<details class="row" data-state="warn" data-group="X">
+<summary><span class="state warn">WARN</span><span class="id">X.11</span><span>Ensure YSQL sessions cannot access files on the node</span>
+<span class="tag">Beyond CIS</span><span class="tag">Manual</span></summary>
+<div class="body"><dl>
+<dt>Result</dt><dd>A superuser session can read and write files on this node as the database OS user (COPY to and from server files, pg_read_file, file_fdw), so a stolen superuser password also exposes the node&#39;s files. Turn it off unless server-side COPY is in use.</dd>
+
+
+<dt>Evidence</dt><dd><ul class="ev"><li>yb-tserver --ysql_disable_server_file_access=false (default)</li></ul></dd>
+<dt>Audit</dt><dd>ysql_disable_server_file_access must be true on the local yb-tserver. With the default (false), a superuser session can read and write files on the node as the database OS user through COPY, pg_read_file and file_fdw.</dd>
+<dt>Remediation</dt><dd>Start yb-tserver with --ysql_disable_server_file_access=true, unless server-side COPY to or from files is in use.</dd>
+
+<dt>References</dt><dd><div><a href="https://docs.yugabyte.com/preview/reference/configuration/yb-tserver/">https://docs.yugabyte.com/preview/reference/configuration/yb-tserver/</a></div></dd>
 </dl></div>
 </details>
 

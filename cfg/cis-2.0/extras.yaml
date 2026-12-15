@@ -14,13 +14,13 @@ groups:
     text: Beyond the CIS benchmark (not in the CIS score)
     checks:
       - id: "X.1"
-        text: Ensure the server web UIs are not open to the network
+        text: Ensure the server web UIs and metrics endpoints are not open to the network
         type: manual
         level: 1
         targets: [node]
         audit:
           builtin: web_ui_exposure
-          description: Read webserver_interface, webserver_port, webserver_password_file and webserver_certificate_file of every local yb-master and yb-tserver. A web UI bound to a non-loopback address with no password answers anyone who can reach the port, over plain HTTP, even when TLS is on for the database. It shows flags, tables, tablets and logs.
+          description: Read webserver_interface, webserver_port, webserver_password_file and webserver_certificate_file of every local yb-master and yb-tserver, and the addresses the YSQL metrics (13000), YCQL metrics (12000) and yugabyted UI (15433) ports really listen on. A web UI bound to a non-loopback address with no password answers anyone who can reach the port, over plain HTTP, even when TLS is on for the database. It shows flags, tables, tablets and logs.
         remediation: Restrict the web ports (7000, 9000, 12000, 13000, 15433) to the monitoring and admin hosts with a firewall or security group, or bind them to a management interface (--webserver_interface). Where it fits your monitoring, also set --webserver_password_file and --webserver_certificate_file.
         notes: yuga-bench cannot see firewalls or security groups, so an exposed binding is a WARN for you to confirm, not a FAIL.
 
@@ -91,3 +91,47 @@ groups:
           builtin: public_schema_create
           description: In every database, PUBLIC must not have CREATE on schema public. Releases based on PostgreSQL 11 grant it by default, which lets any role plant objects that other users run by accident (CVE-2018-1058).
         remediation: REVOKE CREATE ON SCHEMA public FROM PUBLIC; in every database, including template1 so new databases inherit it.
+
+      - id: "X.8"
+        text: Ensure core dumps of the server processes are restricted
+        type: manual
+        level: 1
+        targets: [node]
+        audit:
+          builtin: core_dumps
+          description: Read the core file size limit of every local yb-master and yb-tserver from /proc/<pid>/limits, and kernel.core_pattern. A core file is a copy of the process memory, which holds table data in clear, passwords and encryption keys, also when encryption at rest is on.
+        remediation: Start the servers with a core file size limit of 0 (LimitCORE=0 in the systemd unit, or ulimit -c 0), or send core files to a directory only root can read and remove them once they have been analysed.
+        notes: Core files help diagnose crashes, so keeping them on a restricted path is a valid choice; that is why this is a WARN to confirm. In a container, kernel.core_pattern is the host's.
+
+      - id: "X.9"
+        text: Ensure PUBLIC cannot connect to every database
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: public_db_connect
+          description: List the databases on which PUBLIC holds CONNECT, other than templates, postgres and system_platform. PostgreSQL grants it on every new database, so a role created for one application can log in to all the others. CIS 4.4 reads table privileges, not database privileges.
+        remediation: REVOKE CONNECT, TEMPORARY ON DATABASE <db> FROM PUBLIC; then GRANT CONNECT ON DATABASE <db> TO the roles that need it.
+
+      - id: "X.10"
+        text: Ensure login roles have a connection limit and their passwords expire
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: login_role_limits
+          description: For every role that can log in, read rolconnlimit and rolvaliduntil from pg_authid. Without a connection limit one role can use up every connection of the node; a password with no expiry stays valid for as long as nobody changes it. Superusers are listed as evidence, since a connection limit does not bind them.
+        remediation: ALTER ROLE <role> CONNECTION LIMIT <n>; ALTER ROLE <role> VALID UNTIL '<date>'; for every login role.
+        notes: Accept the WARN where passwords are rotated by another system (LDAP, a vault) or connections are capped by a connection pooler.
+
+      - id: "X.11"
+        text: Ensure YSQL sessions cannot access files on the node
+        type: manual
+        level: 1
+        targets: [tserver]
+        audit:
+          builtin: server_file_access
+          description: ysql_disable_server_file_access must be true on the local yb-tserver. With the default (false), a superuser session can read and write files on the node as the database OS user through COPY, pg_read_file and file_fdw.
+        remediation: Start yb-tserver with --ysql_disable_server_file_access=true, unless server-side COPY to or from files is in use.
+        references:
+          - https://docs.yugabyte.com/preview/reference/configuration/yb-tserver/

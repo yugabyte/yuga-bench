@@ -25,6 +25,10 @@ func init() {
 	register("ca_private_key", checkCAPrivateKey)
 	register("login_protection", checkLoginProtection)
 	register("public_schema_create", checkPublicSchemaCreate)
+	register("core_dumps", checkCoreDumps)
+	register("public_db_connect", checkPublicDBConnect)
+	register("login_role_limits", checkLoginRoleLimits)
+	register("server_file_access", checkServerFileAccess)
 }
 
 func isLoopback(host string) bool {
@@ -38,6 +42,33 @@ func isLoopback(host string) bool {
 // X.1
 func checkWebUI(_ context.Context, env *Env, _ *bench.Check) Outcome {
 	var ev, open, plain []string
+	judge := func(name, iface, port, pw, cert string) {
+		addr := net.JoinHostPort(iface, port)
+		ev = append(ev, fmt.Sprintf("%s on %s: password file %s, TLS certificate %s", name, addr, setOrNot(pw), setOrNot(cert)))
+		switch {
+		case isLoopback(iface):
+		case pw == "":
+			open = append(open, fmt.Sprintf("%s on %s", name, addr))
+		case cert == "":
+			plain = append(plain, fmt.Sprintf("%s on %s", name, addr))
+		}
+	}
+	// extra reports a web port that is not the server's own UI, at the
+	// addresses it really listens on.
+	extra := func(name string, pid int, port string) {
+		l, err := env.Node.Host.Listeners(pid)
+		if err != nil {
+			ev = append(ev, fmt.Sprintf("%s (port %s): listening sockets not readable: %v", name, port, err))
+			return
+		}
+		for _, a := range l[port] {
+			addr := net.JoinHostPort(a, port)
+			ev = append(ev, fmt.Sprintf("%s on %s: no login", name, addr))
+			if !isLoopback(a) {
+				open = append(open, fmt.Sprintf("%s on %s", name, addr))
+			}
+		}
+	}
 	for _, s := range servers(env.Node) {
 		iface, _, _ := s.Flag("webserver_interface")
 		if iface == "" {
@@ -49,24 +80,36 @@ func checkWebUI(_ context.Context, env *Env, _ *bench.Check) Outcome {
 		}
 		pw, _, _ := s.Flag("webserver_password_file")
 		cert, _, _ := s.Flag("webserver_certificate_file")
-		addr := net.JoinHostPort(iface, port)
-		ev = append(ev, fmt.Sprintf("yb-%s web UI on %s: password file %s, TLS certificate %s", s.Kind, addr, setOrNot(pw), setOrNot(cert)))
-		switch {
-		case isLoopback(iface):
-		case pw == "":
-			open = append(open, fmt.Sprintf("yb-%s on %s", s.Kind, addr))
-		case cert == "":
-			plain = append(plain, fmt.Sprintf("yb-%s on %s", s.Kind, addr))
+		judge(fmt.Sprintf("yb-%s web UI", s.Kind), iface, port, pw, cert)
+		if s.Kind != "tserver" {
+			continue
 		}
+		// The YSQL and YCQL metrics endpoints are separate web servers.
+		for _, m := range []struct{ name, flag, def string }{
+			{"YSQL metrics endpoint", "pgsql_proxy_webserver_port", "13000"},
+			{"YCQL metrics endpoint", "cql_proxy_webserver_port", "12000"},
+		} {
+			p, _, _ := s.Flag(m.flag)
+			if p == "" {
+				p = m.def
+			}
+			extra(m.name, s.Process.PID, p)
+		}
+	}
+	for _, p := range env.Node.Host.ProcessesNamed("yugabyted-ui") {
+		extra("yugabyted UI", p.PID, yugabytedUIPort)
 	}
 	switch {
 	case len(open) > 0:
-		return warn("Web UI without a login, reachable from the network: "+strings.Join(open, ", ")+". It shows flags, tables and logs to anyone who can reach the port. Confirm a firewall restricts these ports.", ev...)
+		return warn("Web endpoint without a login, reachable from the network: "+strings.Join(open, ", ")+". They show flags, tables, metrics and logs to anyone who can reach the port. Confirm a firewall restricts these ports.", ev...)
 	case len(plain) > 0:
 		return warn("Web UI asks for a password but serves plain HTTP, so the password crosses the network unencrypted: "+strings.Join(plain, ", ")+".", ev...)
 	}
-	return pass("The web UIs are bound to loopback, or need a password over TLS.", ev...)
+	return pass("The web endpoints are bound to loopback, or need a password over TLS.", ev...)
 }
+
+// yugabytedUIPort is where yugabyted-ui listens; it has no flag for it.
+const yugabytedUIPort = "15433"
 
 func setOrNot(v string) string {
 	if v == "" {
@@ -332,4 +375,126 @@ func checkPublicSchemaCreate(ctx context.Context, env *Env, _ *bench.Check) Outc
 		return warn("could not inspect every database", ev...)
 	}
 	return pass("PUBLIC cannot create objects in the public schema of any database.", ev...)
+}
+
+// X.8
+func checkCoreDumps(_ context.Context, env *Env, _ *bench.Check) Outcome {
+	var ev, on, unread []string
+	for _, s := range servers(env.Node) {
+		lim, err := env.Node.Host.CoreLimit(s.Process.PID)
+		if err != nil {
+			unread = append(unread, fmt.Sprintf("yb-%s (%v)", s.Kind, err))
+			continue
+		}
+		ev = append(ev, fmt.Sprintf("yb-%s core file size limit: %s", s.Kind, lim))
+		if lim != "0" {
+			on = append(on, fmt.Sprintf("yb-%s (%s)", s.Kind, lim))
+		}
+	}
+	if pat, err := env.Node.Host.ReadFile("/proc/sys/kernel/core_pattern"); err == nil {
+		ev = append(ev, "kernel.core_pattern: "+strings.TrimSpace(string(pat)))
+	}
+	switch {
+	case len(on) > 0:
+		return warn("Core dumps are enabled for "+strings.Join(on, ", ")+". A crash writes the process memory, which holds table data, passwords and encryption keys, to disk. Confirm that the place core files go to is restricted and cleaned up, or turn them off.", ev...)
+	case len(unread) > 0:
+		return warn("core file limit could not be read: "+strings.Join(unread, ", "), ev...)
+	case len(ev) == 0:
+		return warn("no server process found on this node")
+	}
+	return pass("Core dumps are off for the server processes.", ev...)
+}
+
+// publicConnectExempt are the databases the platform itself keeps and that
+// clients connect to by default; they are not expected to hold user data.
+var publicConnectExempt = []string{"postgres", "system_platform"}
+
+// X.9
+func checkPublicDBConnect(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	rows, err := env.YSQL.Query(ctx, "", `
+		SELECT datname,
+		       has_database_privilege('public', datname, 'CONNECT')::text AS pub_connect,
+		       has_database_privilege('public', datname, 'TEMP')::text AS pub_temp
+		FROM pg_database
+		WHERE datallowconn AND NOT datistemplate
+		ORDER BY datname`)
+	if err != nil {
+		return unavailable("database privileges", err)
+	}
+	var open, ev []string
+	for _, r := range rows {
+		ev = append(ev, fmt.Sprintf("%s: PUBLIC CONNECT=%s TEMP=%s", r["datname"], r["pub_connect"], r["pub_temp"]))
+		if isTrue(r["pub_connect"]) && !contains(publicConnectExempt, r["datname"]) {
+			open = append(open, r["datname"])
+		}
+	}
+	if len(open) > 0 {
+		return warn(fmt.Sprintf("Every role can connect to %d database(s): %s. A role made for one application can log in to the others and read whatever PUBLIC may read there. Confirm this is intended.", len(open), strings.Join(capList(open, 20), ", ")), ev...)
+	}
+	return pass("PUBLIC cannot connect to any database that holds user data.", ev...)
+}
+
+// X.10
+func checkLoginRoleLimits(ctx context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.YSQL == nil {
+		return unavailable("YSQL", env.YSQLErr)
+	}
+	rows, err := env.YSQL.Query(ctx, "", `
+		SELECT rolname, rolsuper::text AS super, rolconnlimit::text AS connlimit,
+		       (rolpassword IS NOT NULL)::text AS has_password,
+		       (rolvaliduntil IS NULL OR rolvaliduntil = 'infinity')::text AS no_expiry
+		FROM pg_authid
+		WHERE rolcanlogin
+		ORDER BY rolname`)
+	if err != nil {
+		return unavailable("login roles (pg_authid)", err)
+	}
+	var noLimit, noExpiry, supers, ev []string
+	for _, r := range rows {
+		name := r["rolname"]
+		ev = append(ev, fmt.Sprintf("%s: superuser=%s connection limit=%s password=%s no expiry=%s", name, r["super"], r["connlimit"], r["has_password"], r["no_expiry"]))
+		switch {
+		case isTrue(r["super"]):
+			supers = append(supers, name)
+		case strings.HasPrefix(name, "yb_") || strings.HasPrefix(name, "pg_"):
+			// Roles the server creates for itself; not for the operator to limit.
+		case r["connlimit"] == "-1":
+			// A connection limit does not bind superusers.
+			noLimit = append(noLimit, name)
+		}
+		if isTrue(r["has_password"]) && isTrue(r["no_expiry"]) {
+			noExpiry = append(noExpiry, name)
+		}
+	}
+	ev = append(ev, fmt.Sprintf("%d login role(s), %d of them superuser", len(rows), len(supers)))
+	var gaps []string
+	if len(noLimit) > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d login role(s) have no connection limit, so one of them can use up every connection: %s", len(noLimit), strings.Join(capList(noLimit, 20), ", ")))
+	}
+	if len(noExpiry) > 0 {
+		gaps = append(gaps, fmt.Sprintf("%d password(s) never expire: %s", len(noExpiry), strings.Join(capList(noExpiry, 20), ", ")))
+	}
+	if len(gaps) > 0 {
+		return warn(strings.Join(gaps, "; ")+". Accept this where passwords are rotated by another system or connections are capped by a pooler.", ev...)
+	}
+	return pass("Login roles have connection limits and their passwords expire.", ev...)
+}
+
+// X.11
+func checkServerFileAccess(_ context.Context, env *Env, _ *bench.Check) Outcome {
+	if env.Node.TServer == nil {
+		return Outcome{State: bench.Skip, Reason: "not applicable: no yb-tserver on this node"}
+	}
+	v, src, _ := env.Node.TServer.Flag("ysql_disable_server_file_access")
+	if v == "" {
+		v, src = "false", "default" // the server default
+	}
+	ev := []string{fmt.Sprintf("yb-tserver --ysql_disable_server_file_access=%s (%s)", v, src)}
+	if isTrue(v) {
+		return pass("YSQL sessions cannot read or write files on the node.", ev...)
+	}
+	return warn("A superuser session can read and write files on this node as the database OS user (COPY to and from server files, pg_read_file, file_fdw), so a stolen superuser password also exposes the node's files. Turn it off unless server-side COPY is in use.", ev...)
 }

@@ -404,18 +404,22 @@ records it in the report's *Note* field.
 ## Beyond the CIS benchmark (group X)
 
 The benchmark has no recommendation for some risks that matter on a real node. yuga-bench
-checks seven of them in a group of their own, `X`, defined in
+checks eleven of them in a group of their own, `X`, defined in
 [cfg/cis-2.0/extras.yaml](cfg/cis-2.0/extras.yaml):
 
 | ID | Type | What it checks |
 |---|---|---|
-| X.1 | manual | The yb-master and yb-tserver web UIs are not open to the network. They serve plain HTTP with no login unless configured otherwise, even when TLS is on for the database. A firewall is invisible to yuga-bench, so an open binding is a `WARN` to confirm. |
+| X.1 | manual | The yb-master and yb-tserver web UIs, the YSQL and YCQL metrics endpoints (13000, 12000) and the yugabyted UI (15433) are not open to the network. They serve plain HTTP with no login unless configured otherwise, even when TLS is on for the database. The metrics and yugabyted ports are reported at the addresses they really listen on. A firewall is invisible to yuga-bench, so an open binding is a `WARN` to confirm. |
 | X.2 | manual | Cluster-wide encryption at rest (`yb-admin is_encryption_enabled`). Volume encryption by the platform is invisible to yuga-bench, so "off" is a `WARN` to confirm. |
 | X.3 | automated | Data and WAL directories give no access to other OS users. CIS 2.1 checks the umask, which does not change files written before it was tightened. |
 | X.4 | automated | Server-to-server connections require a client certificate (`node_to_node_encryption_use_client_certificates`). With encryption alone the server accepts any client, so anyone who can reach ports 7100 and 9100 with the public CA certificate can run `yb-admin`. |
 | X.5 | automated | No CA private key in the certificate directories. A node needs its own key and the CA certificate, not the key that can sign certificates for every node. `WARN` when the key is where `yuga-hardening` keeps it: closed to the database user, still on the node. |
 | X.6 | manual | Password logins are protected against guessing: login profiles lock an account after failed attempts, and `passwordcheck` refuses weak passwords. With LDAP or certificate logins that system does this, so a gap is a `WARN` to confirm. |
 | X.7 | automated | `PUBLIC` cannot create objects in the `public` schema. Releases based on PostgreSQL 11 allow it by default. |
+| X.8 | manual | Core dumps of the server processes are off (core file size limit 0). A core file holds table data, passwords and keys in clear. Keeping core files on a restricted path is a valid choice, so a non-zero limit is a `WARN` to confirm. |
+| X.9 | manual | `PUBLIC` cannot connect to every database. PostgreSQL grants `CONNECT` on each new database, so a role made for one application can log in to the others. `postgres` and `system_platform` are not judged. |
+| X.10 | manual | Login roles have a connection limit, and their passwords expire. Superusers and the server's own `yb_`/`pg_` roles are not judged for the limit. A `WARN` to accept where another system rotates passwords or a pooler caps connections. |
+| X.11 | manual | YSQL sessions cannot read or write files on the node (`ysql_disable_server_file_access`). With the default, a stolen superuser password also exposes the node's files. |
 
 These checks are kept apart from the benchmark on purpose:
 

@@ -10,10 +10,12 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +40,8 @@ type fakeYSQL struct {
 	members  []collect.Row // privileged role memberships
 	profiles []collect.Row // login profile counts; nil = none exist
 	pubOpen  bool          // PUBLIC may CREATE in schema public of "app"
+	dbACL    []collect.Row // PUBLIC privileges per database; nil = the PostgreSQL default
+	logins   []collect.Row // login roles with their limits; nil = one unlimited role
 	defACL   []collect.Row // default privileges, database "app"
 	colACL   []collect.Row // column grants, database "app"
 	hba      []collect.Row
@@ -60,6 +64,23 @@ var numericSettings = map[string]string{"log_rotation_age": "1440", "log_rotatio
 
 func (f *fakeYSQL) Query(_ context.Context, db, sql string, args ...any) ([]collect.Row, error) {
 	switch {
+	case strings.Contains(sql, "has_database_privilege"):
+		if f.dbACL == nil {
+			return []collect.Row{
+				{"datname": "app", "pub_connect": "true", "pub_temp": "true"},
+				{"datname": "postgres", "pub_connect": "true", "pub_temp": "true"},
+			}, nil
+		}
+		return f.dbACL, nil
+	case strings.Contains(sql, "rolconnlimit"):
+		if f.logins == nil {
+			return []collect.Row{
+				{"rolname": "app", "super": "false", "connlimit": "-1", "has_password": "true", "no_expiry": "true"},
+				{"rolname": "yugabyte", "super": "true", "connlimit": "-1", "has_password": "true", "no_expiry": "false"},
+				{"rolname": "yb_global_views_user", "super": "false", "connlimit": "-1", "has_password": "false", "no_expiry": "true"},
+			}, nil
+		}
+		return f.logins, nil
 	case strings.Contains(sql, "current_setting($1, true)"):
 		name := args[0].(string)
 		v, ok := f.settings[name]
@@ -209,6 +230,9 @@ type scenario struct {
 	container    bool                   // the node is a container
 	caKey        bool                   // the CA and its private key are in the certs directory
 	movedCAKey   bool                   // the CA key is where yuga-hardening keeps it
+	coreLimit    string                 // core file size limit of the servers; "" = 0
+	listeners    []string               // host:port the node listens on, besides nothing by default
+	ui           bool                   // yugabyted-ui is running
 }
 
 func hardened() *scenario {
@@ -326,6 +350,25 @@ func (s *scenario) env(t *testing.T) *Env {
 		write("/etc/systemd/system/multi-user.target.wants/yb-master.service", "")
 	}
 	write("/proc/400/comm", "chronyd\n")
+	core := s.coreLimit
+	if core == "" {
+		core = "0"
+	}
+	write("/proc/100/limits", "Limit                     Soft Limit           Hard Limit           Units     \n"+
+		"Max cpu time              unlimited            unlimited            seconds   \n"+
+		fmt.Sprintf("Max core file size        %-20s unlimited            bytes     \n", core))
+	write("/proc/sys/kernel/core_pattern", "core\n")
+	tcp := "  sl  local_address rem_address   st tx_queue rx_queue\n"
+	for i, l := range s.listeners {
+		tcp += fmt.Sprintf("%4d: %s 00000000:0000 0A 00000000:00000000\n", i, procNetAddr(t, l))
+	}
+	// An established connection, which is not a listener.
+	tcp += "  99: 0100007F:32C8 0100007F:D431 01 00000000:00000000\n"
+	write("/proc/100/net/tcp", tcp)
+	if s.ui {
+		write("/proc/500/cmdline", "/opt/yb/bin/yugabyted-ui\x00-database_host=10.0.0.5\x00")
+		write("/proc/500/net/tcp", tcp)
+	}
 
 	left, mode := s.certExpires, s.keyMode
 	if left == 0 {
@@ -745,6 +788,21 @@ func TestBehindLatestPatchWarns15(t *testing.T) {
 
 // ---- checks beyond the benchmark --------------------------------------------
 
+// procNetAddr encodes host:port the way /proc/<pid>/net/tcp prints it.
+func procNetAddr(t *testing.T, hostport string) string {
+	t.Helper()
+	host, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ip := net.ParseIP(host).To4()
+	p, err := strconv.Atoi(port)
+	if ip == nil || err != nil {
+		t.Fatalf("bad listener %q", hostport)
+	}
+	return fmt.Sprintf("%02X%02X%02X%02X:%04X", ip[3], ip[2], ip[1], ip[0], p)
+}
+
 func extras(t *testing.T, s *scenario) map[string]bench.Result {
 	t.Helper()
 	// The fixture's data directory belongs to whoever runs the tests.
@@ -772,15 +830,15 @@ func extras(t *testing.T, s *scenario) map[string]bench.Result {
 		}
 		out[r.ID] = r
 	}
-	if len(out) != 7 {
-		t.Fatalf("expected 7 checks beyond the benchmark, got %d", len(out))
+	if len(out) != 11 {
+		t.Fatalf("expected 11 checks beyond the benchmark, got %d", len(out))
 	}
 	return out
 }
 
 func TestWebUIExposure(t *testing.T) {
 	// No webserver flags: the server default is every interface, no login.
-	wantState(t, "default binding", extras(t, hardened())["X.1"], bench.Warn, "yb-master on 0.0.0.0:7000")
+	wantState(t, "default binding", extras(t, hardened())["X.1"], bench.Warn, "yb-master web UI on 0.0.0.0:7000")
 
 	s := hardened()
 	s.tserverFlags["webserver_interface"], s.masterFlags["webserver_interface"] = "127.0.0.1", "127.0.0.1"
@@ -1069,4 +1127,83 @@ func TestPublicSchemaCreate(t *testing.T) {
 	s := hardened()
 	s.ysql.pubOpen = true
 	wantState(t, "open in one database", extras(t, s)["X.7"], bench.Fail, "1 database(s): app")
+}
+
+func TestWebEndpointsBeyondTheUIs(t *testing.T) {
+	loop := func() *scenario {
+		s := hardened()
+		s.tserverFlags["webserver_interface"], s.masterFlags["webserver_interface"] = "127.0.0.1", "127.0.0.1"
+		return s
+	}
+	// The server UIs are on loopback, the metrics ports are not.
+	s := loop()
+	s.listeners = []string{"10.0.0.5:13000", "10.0.0.5:12000", "10.0.0.5:5433"}
+	r := extras(t, s)["X.1"]
+	wantState(t, "metrics ports open", r, bench.Warn, "YSQL metrics endpoint on 10.0.0.5:13000")
+	if !strings.Contains(r.Reason, "YCQL metrics endpoint on 10.0.0.5:12000") || strings.Contains(r.Reason, "5433") {
+		t.Errorf("reason = %q", r.Reason)
+	}
+
+	s = loop()
+	s.listeners = []string{"127.0.0.1:13000", "127.0.0.1:12000"}
+	wantState(t, "metrics on loopback", extras(t, s)["X.1"], bench.Pass, "")
+
+	s = loop()
+	s.tserverFlags["pgsql_proxy_webserver_port"] = "13001"
+	s.listeners = []string{"0.0.0.0:13001"}
+	wantState(t, "moved metrics port", extras(t, s)["X.1"], bench.Warn, "YSQL metrics endpoint on 0.0.0.0:13001")
+
+	s = loop()
+	s.ui, s.listeners = true, []string{"10.0.0.5:15433"}
+	wantState(t, "yugabyted UI", extras(t, s)["X.1"], bench.Warn, "yugabyted UI on 10.0.0.5:15433")
+
+	// The UI port is listening, but yugabyted-ui is not running: not ours.
+	s = loop()
+	s.listeners = []string{"10.0.0.5:15433"}
+	wantState(t, "port 15433 without the UI", extras(t, s)["X.1"], bench.Pass, "")
+}
+
+func TestCoreDumps(t *testing.T) {
+	wantState(t, "off", extras(t, hardened())["X.8"], bench.Pass, "")
+
+	s := hardened()
+	s.coreLimit = "unlimited"
+	wantState(t, "unlimited", extras(t, s)["X.8"], bench.Warn, "yb-master (unlimited)")
+}
+
+func TestPublicDBConnect(t *testing.T) {
+	// The PostgreSQL default: PUBLIC connects everywhere. postgres is exempt.
+	r := extras(t, hardened())["X.9"]
+	wantState(t, "default", r, bench.Warn, "1 database(s): app")
+
+	s := hardened()
+	s.ysql.dbACL = []collect.Row{
+		{"datname": "app", "pub_connect": "false", "pub_temp": "false"},
+		{"datname": "postgres", "pub_connect": "true", "pub_temp": "true"},
+	}
+	wantState(t, "revoked", extras(t, s)["X.9"], bench.Pass, "")
+}
+
+func TestLoginRoleLimits(t *testing.T) {
+	r := extras(t, hardened())["X.10"]
+	wantState(t, "no limits", r, bench.Warn, "1 login role(s) have no connection limit")
+	// The superuser has no limit either, but a limit does not bind it.
+	if !strings.Contains(r.Reason, "1 password(s) never expire: app") || strings.Contains(r.Reason, "limit, so one of them can use up every connection: app, yugabyte") {
+		t.Errorf("reason = %q", r.Reason)
+	}
+
+	s := hardened()
+	s.ysql.logins = []collect.Row{
+		{"rolname": "app", "super": "false", "connlimit": "50", "has_password": "true", "no_expiry": "false"},
+		{"rolname": "cert_only", "super": "false", "connlimit": "10", "has_password": "false", "no_expiry": "true"},
+	}
+	wantState(t, "limited", extras(t, s)["X.10"], bench.Pass, "")
+}
+
+func TestServerFileAccess(t *testing.T) {
+	wantState(t, "default", extras(t, hardened())["X.11"], bench.Warn, "read and write files")
+
+	s := hardened()
+	s.tserverFlags["ysql_disable_server_file_access"] = "true"
+	wantState(t, "disabled", extras(t, s)["X.11"], bench.Pass, "")
 }

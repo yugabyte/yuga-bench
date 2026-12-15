@@ -10,7 +10,9 @@ package collect
 import (
 	"bufio"
 	"bytes"
+	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -216,4 +218,106 @@ func flagfileArgs(data []byte) []string {
 		out = append(out, line)
 	}
 	return out
+}
+
+// ProcessesNamed returns the running processes whose executable has the given
+// base name. It is for helpers that are not YugabyteDB servers, such as
+// yugabyted-ui.
+func (h Host) ProcessesNamed(base string) []Process {
+	procDir := h.Path("/proc")
+	entries, err := os.ReadDir(procDir)
+	if err != nil {
+		return nil
+	}
+	var out []Process
+	for _, e := range entries {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(procDir, e.Name(), "cmdline"))
+		if err != nil || len(raw) == 0 {
+			continue
+		}
+		args := splitCmdline(raw)
+		if filepath.Base(args[0]) != base {
+			continue
+		}
+		out = append(out, Process{PID: pid, Kind: base, Args: args, UID: -1})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
+	return out
+}
+
+// Listeners returns the addresses a process's network namespace listens on,
+// by TCP port, read from /proc/<pid>/net/tcp and tcp6.
+func (h Host) Listeners(pid int) (map[string][]string, error) {
+	out := map[string][]string{}
+	read := 0
+	var firstErr error
+	for _, f := range []string{"tcp", "tcp6"} {
+		data, err := h.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "net", f))
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		read++
+		for _, line := range strings.Split(string(data), "\n") {
+			fields := strings.Fields(line)
+			// sl local_address rem_address st ...; 0A is LISTEN.
+			if len(fields) < 4 || fields[3] != "0A" {
+				continue
+			}
+			addr, port, ok := parseProcNetAddr(fields[1])
+			if !ok {
+				continue
+			}
+			out[port] = append(out[port], addr)
+		}
+	}
+	if read == 0 {
+		return nil, firstErr
+	}
+	return out, nil
+}
+
+// parseProcNetAddr decodes the kernel's "0500000A:2EE0" (IPv4) or 32-digit
+// (IPv6) local address: each 32-bit word is in host byte order, which is
+// little-endian on every platform YugabyteDB runs on.
+func parseProcNetAddr(s string) (addr, port string, ok bool) {
+	i := strings.LastIndexByte(s, ':')
+	if i < 0 {
+		return "", "", false
+	}
+	p, err := strconv.ParseUint(s[i+1:], 16, 16)
+	if err != nil {
+		return "", "", false
+	}
+	raw, err := hex.DecodeString(s[:i])
+	if err != nil || (len(raw) != 4 && len(raw) != 16) {
+		return "", "", false
+	}
+	for w := 0; w+4 <= len(raw); w += 4 {
+		raw[w], raw[w+1], raw[w+2], raw[w+3] = raw[w+3], raw[w+2], raw[w+1], raw[w]
+	}
+	return net.IP(raw).String(), strconv.FormatUint(p, 10), true
+}
+
+// CoreLimit returns the soft "Max core file size" limit of a process, as the
+// kernel prints it: a number of bytes or "unlimited".
+func (h Host) CoreLimit(pid int) (string, error) {
+	data, err := h.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "limits"))
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(line, "Max core file size"); ok {
+			if f := strings.Fields(rest); len(f) > 0 {
+				return f[0], nil
+			}
+		}
+	}
+	return "", fmt.Errorf("no core file size limit in /proc/%d/limits", pid)
 }
